@@ -536,7 +536,7 @@ const makeEngine = function () {
      Stand-ins (the spec asks which indicators you use): green MA = 20 SMA, blue MA = 50 EMA, POC = most-traded $1 price band of the last 24h by time at price.
      Point values in the spec (20 stretch, 5-7 stops, ...) are scaled by ATR(14)/5 because the spec day had a 5m ATR of about 5. */
   P.spec = 1; P.entryTf = 5;
-  P.sp = { stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 2 };
+  P.sp = { stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0 };
   const SESS = h => h < 7 ? 'Tokyo' : h < 13 ? 'London' : 'New York';
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
   function specLevels(tf, i) {

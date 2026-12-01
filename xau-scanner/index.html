@@ -250,6 +250,7 @@ body.client #testSig, body.client #btOpen2, body.client #snapCard, body.client #
 
   <main class="main">
     <section class="card chartcard">
+      <div id="newsBar" style="margin:0 0 8px"></div>
       <div class="tools">
         <div class="seg" id="tfSeg" role="group" aria-label="Timeframe"></div>
         <span id="live" class="livetag">Connecting</span>
@@ -2330,6 +2331,37 @@ if (typeof module !== 'undefined') module.exports = Engine;
   }
   const sbRpc = (name, args) => sbFetch('/rest/v1/rpc/' + name, { method: 'POST', body: JSON.stringify(args || {}) });
   async function sbJson(r) { const t = await r.text(); try { return t ? JSON.parse(t) : null; } catch (e) { return null; } }
+
+  /* ---------- Forex Factory news: countdown, warning banner, sound ---------- */
+  const NEWS = { rows: [], at: 0, said: {} };
+  async function newsLoad() {
+    try {
+      const from = new Date(Date.now() - 3600e3).toISOString(), to = new Date(Date.now() + 7 * 86400e3).toISOString();
+      const r = await sbFetch('/rest/v1/news_events?select=id,ts,title,country,impact,forecast,previous&ts=gte.' + from + '&ts=lte.' + to + '&order=ts.asc&limit=300');
+      const j = await sbJson(r); if (Array.isArray(j)) { NEWS.rows = j.filter(e => (e.country === 'USD' && (e.impact === 'High' || e.impact === 'Medium')) || (e.country === 'All' && e.impact === 'High')); NEWS.at = Date.now(); }
+    } catch (e) {}
+    newsRender();
+  }
+  function newsRender() {
+    const el = $('#newsBar'); if (!el) return;
+    if (!NEWS.at) { el.innerHTML = ''; return; }
+    const now = Date.now(), nt = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+    const cd = ms => { const m = Math.floor(ms / 60000), sec = Math.floor(ms / 1000) % 60; return m >= 120 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + ':' + pad2(sec); };
+    const list = NEWS.rows.map(e => Object.assign({ t: new Date(e.ts).getTime() }, e)).filter(e => e.t > now - 15 * 60e3);
+    if (!list.length) { el.innerHTML = '<div class="note">News (Forex Factory): no USD high or medium impact events in the next 7 days.</div>'; return; }
+    const hi = list.filter(e => e.impact === 'High'), nx = hi.find(e => e.t > now - 5 * 60e3) || null;
+    let top = '', cls = 'note';
+    if (nx) {
+      const d = nx.t - now;
+      if (d <= 0) { cls = 'warn'; top = '<b>NEWS NOW</b>: ' + esc(nx.title) + '. Expect a spike. Stay out until the first 5 minutes pass.'; }
+      else if (d <= 30 * 60e3) { cls = 'warn'; top = '<b>NEWS IN ' + cd(d) + '</b>: ' + esc(nx.title) + ' at ' + nt(nx.t) + '. Avoid new entries and protect open trades.'; }
+      else top = 'Next high impact news in <b>' + cd(d) + '</b>: ' + esc(nx.title) + ' at ' + nt(nx.t) + ' (' + TZ + ').';
+      [30, 15, 5].forEach(w => { const k = nx.id + w; if (d > 0 && d <= w * 60e3 && !NEWS.said[k] && NEWS.at) { NEWS.said[k] = 1; if (st.alerts) beep('News in ' + w + ' minutes. ' + nx.title); } });
+    } else top = 'No high impact USD news ahead this week.';
+    const dn = new Date(now).toDateString(), rows = list.slice(0, 8).map(e => '<tr><td>' + (new Date(e.t).toDateString() === dn ? 'Today' : new Date(e.t).toLocaleDateString([], { weekday: 'short' })) + ' ' + nt(e.t) + '</td><td><b class="' + (e.impact === 'High' ? 'dn' : 'gold') + '">' + e.impact + '</b></td><td>' + esc(e.title) + '</td><td>' + esc(e.forecast || '') + '</td><td>' + esc(e.previous || '') + '</td></tr>').join('');
+    el.innerHTML = '<div class="' + cls + '" style="margin:0 0 4px">' + top + '</div><details><summary class="lbl" style="cursor:pointer">Upcoming USD news (Forex Factory)</summary><div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:12px"><tr><th>Time (' + TZ + ')</th><th>Impact</th><th>Event</th><th>Forecast</th><th>Previous</th></tr>' + rows + '</table></div></details>';
+  }
+  setTimeout(newsLoad, 1500); setInterval(newsLoad, 5 * 60e3); setInterval(newsRender, 1000);
   const sbErr = j => (j && (j.msg || j.error_description || j.message || j.error)) || 'Something went wrong. Try again.';
   async function loadMe() {
     const r = await sbRpc('my_access'); const j = await sbJson(r);

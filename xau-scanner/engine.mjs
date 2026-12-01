@@ -752,7 +752,7 @@ const makeEngine = function () {
     for (const id of on) {
       const s = SPEC_FN[id](tf, i, cur); if (!s) continue;
       if (s.blockers.length) { if (!P.sp.keepBlocked) continue; }
-      specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue;
+      specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue; s.style = (s.conf >= 4 && s.state !== 'Balance' && s.setupNo <= 3 && Math.abs(s.tp[2] - s.entry) / s.risk >= 3) ? 'SWING' : 'SCALP';
       if (!best || s.conf > best.conf) best = s; // setup 1 is checked first, so it wins ties
     }
     return best;
@@ -766,7 +766,7 @@ const makeEngine = function () {
     if (!(fb.l <= sig.entry && sig.entry <= fb.h)) return null; // limit at signal close not touched
     const side = sig.side, risk = sig.risk, entry = sig.entry;
     let rem = 1, R = 0, stop = sig.sl, ev = [], hit = [false, false, false], exit = null;
-    const MB = sig.maxBars || P.maxBars;
+    const MB0 = sig.maxBars || P.maxBars; let MB = MB0; const HOLD = 288; // after TP1 the stop is at entry, so the trade stays open (up to 24h) until stop or TP3
     for (let j = fi; j < bars.length && j <= fi + MB; j++) {
       const bb = bars[j];
       if (side === 1 ? bb.l <= stop : bb.h >= stop) {
@@ -782,7 +782,7 @@ const makeEngine = function () {
           const part = n < 2 ? 1 / 3 : rem, d = part * ((px - entry) * side / risk);
           R += d; rem -= part;
           ev.push({ j: j, end: bb.end, k: 'TP' + (n + 1), price: px, dR: d, rem: rem });
-          if (n === 0) stop = entry; if (n === 1) stop = sig.tp[0];
+          if (n === 0) { stop = entry; MB = Math.max(MB, HOLD); } if (n === 1) stop = sig.tp[0];
         } else break;
       }
       if (rem <= 1e-9) { exit = j; break; }
@@ -792,7 +792,7 @@ const makeEngine = function () {
       R += d; ev.push({ j: j, end: bb.end, k: 'TIME', price: bb.c, dR: d, rem: 0 }); exit = j;
     }
     const costR = P.cost / risk; R -= costR;
-    return { side: side, sigIdx: i, sigEnd: bars[i].end, sigT: bars[i].t, fillIdx: fi, entry: entry, sl: sig.sl, tp: sig.tp, risk: risk, score: sig.score, reasons: sig.reasons, trigger: sig.trigger, strat: sig.strat || (sig.counter ? 'rev' : sig.lt ? 'lt' : 'ema'), conf: sig.conf, grade: sig.grade, setupNo: sig.setupNo, setupName: sig.setupName, state: sig.state, zone: sig.zone, pattern: sig.pattern, blockers: sig.blockers, invalid: sig.invalid, sizeMul: sig.sizeMul, tpNames: sig.tpNames, counter: !!sig.counter, lt: !!sig.lt, bias: sig.bias, R: R, costR: costR, hit: hit, ev: ev, exitIdx: exit, exitEnd: bars[exit].end, exitT: bars[exit].t, exitPx: ev[ev.length - 1].price, exitK: ev[ev.length - 1].k };
+    return { side: side, sigIdx: i, sigEnd: bars[i].end, sigT: bars[i].t, fillIdx: fi, entry: entry, sl: sig.sl, tp: sig.tp, risk: risk, score: sig.score, reasons: sig.reasons, trigger: sig.trigger, strat: sig.strat || (sig.counter ? 'rev' : sig.lt ? 'lt' : 'ema'), conf: sig.conf, style: sig.style, grade: sig.grade, setupNo: sig.setupNo, setupName: sig.setupName, state: sig.state, zone: sig.zone, pattern: sig.pattern, blockers: sig.blockers, invalid: sig.invalid, sizeMul: sig.sizeMul, tpNames: sig.tpNames, counter: !!sig.counter, lt: !!sig.lt, bias: sig.bias, R: R, costR: costR, hit: hit, ev: ev, exitIdx: exit, exitEnd: bars[exit].end, exitT: bars[exit].t, exitPx: ev[ev.length - 1].price, exitK: ev[ev.length - 1].k };
   }
   function backtest(tf) {
     const out = [], bars = tf.bars, lossDay = {}; let i = 60;

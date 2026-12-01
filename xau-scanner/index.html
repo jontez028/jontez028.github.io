@@ -1174,7 +1174,7 @@ const makeEngine = function () {
     for (const id of on) {
       const s = SPEC_FN[id](tf, i, cur); if (!s) continue;
       if (s.blockers.length) { if (!P.sp.keepBlocked) continue; }
-      specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue;
+      specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue; s.style = (s.conf >= 4 && s.state !== 'Balance' && s.setupNo <= 3 && Math.abs(s.tp[2] - s.entry) / s.risk >= 3) ? 'SWING' : 'SCALP';
       if (!best || s.conf > best.conf) best = s; // setup 1 is checked first, so it wins ties
     }
     return best;
@@ -1188,7 +1188,7 @@ const makeEngine = function () {
     if (!(fb.l <= sig.entry && sig.entry <= fb.h)) return null; // limit at signal close not touched
     const side = sig.side, risk = sig.risk, entry = sig.entry;
     let rem = 1, R = 0, stop = sig.sl, ev = [], hit = [false, false, false], exit = null;
-    const MB = sig.maxBars || P.maxBars;
+    const MB0 = sig.maxBars || P.maxBars; let MB = MB0; const HOLD = 288; // after TP1 the stop is at entry, so the trade stays open (up to 24h) until stop or TP3
     for (let j = fi; j < bars.length && j <= fi + MB; j++) {
       const bb = bars[j];
       if (side === 1 ? bb.l <= stop : bb.h >= stop) {
@@ -1204,7 +1204,7 @@ const makeEngine = function () {
           const part = n < 2 ? 1 / 3 : rem, d = part * ((px - entry) * side / risk);
           R += d; rem -= part;
           ev.push({ j: j, end: bb.end, k: 'TP' + (n + 1), price: px, dR: d, rem: rem });
-          if (n === 0) stop = entry; if (n === 1) stop = sig.tp[0];
+          if (n === 0) { stop = entry; MB = Math.max(MB, HOLD); } if (n === 1) stop = sig.tp[0];
         } else break;
       }
       if (rem <= 1e-9) { exit = j; break; }
@@ -1214,7 +1214,7 @@ const makeEngine = function () {
       R += d; ev.push({ j: j, end: bb.end, k: 'TIME', price: bb.c, dR: d, rem: 0 }); exit = j;
     }
     const costR = P.cost / risk; R -= costR;
-    return { side: side, sigIdx: i, sigEnd: bars[i].end, sigT: bars[i].t, fillIdx: fi, entry: entry, sl: sig.sl, tp: sig.tp, risk: risk, score: sig.score, reasons: sig.reasons, trigger: sig.trigger, strat: sig.strat || (sig.counter ? 'rev' : sig.lt ? 'lt' : 'ema'), conf: sig.conf, grade: sig.grade, setupNo: sig.setupNo, setupName: sig.setupName, state: sig.state, zone: sig.zone, pattern: sig.pattern, blockers: sig.blockers, invalid: sig.invalid, sizeMul: sig.sizeMul, tpNames: sig.tpNames, counter: !!sig.counter, lt: !!sig.lt, bias: sig.bias, R: R, costR: costR, hit: hit, ev: ev, exitIdx: exit, exitEnd: bars[exit].end, exitT: bars[exit].t, exitPx: ev[ev.length - 1].price, exitK: ev[ev.length - 1].k };
+    return { side: side, sigIdx: i, sigEnd: bars[i].end, sigT: bars[i].t, fillIdx: fi, entry: entry, sl: sig.sl, tp: sig.tp, risk: risk, score: sig.score, reasons: sig.reasons, trigger: sig.trigger, strat: sig.strat || (sig.counter ? 'rev' : sig.lt ? 'lt' : 'ema'), conf: sig.conf, style: sig.style, grade: sig.grade, setupNo: sig.setupNo, setupName: sig.setupName, state: sig.state, zone: sig.zone, pattern: sig.pattern, blockers: sig.blockers, invalid: sig.invalid, sizeMul: sig.sizeMul, tpNames: sig.tpNames, counter: !!sig.counter, lt: !!sig.lt, bias: sig.bias, R: R, costR: costR, hit: hit, ev: ev, exitIdx: exit, exitEnd: bars[exit].end, exitT: bars[exit].t, exitPx: ev[ev.length - 1].price, exitK: ev[ev.length - 1].k };
   }
   function backtest(tf) {
     const out = [], bars = tf.bars, lossDay = {}; let i = 60;
@@ -2142,7 +2142,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
         return '<div class="tkrow ' + (isSl ? 'sl' : isEn ? 'en' : 'tp' + (done ? ' done' : '')) + '"><span class="n">' + r[0] + (done ? ' &#10003;' : '') + '</span><span class="p">' + fmt(r[1]) + '</span><span class="d">' + (done ? 'HIT' : d) + '</span></div>';
       }).join('') + '</div>' +
         '<div class="score" style="margin:8px 0 2px"><span class="lbl">Score</span><div class="bar"><i style="width:' + open.score + '%"></i></div><span class="num">' + open.score + '</span></div>' +
-        (open.setupNo ? '<div class="note" style="margin:6px 0 0"><b>' + esc(open.setupName || '') + '</b> &middot; ' + esc(open.state || '') + ' &middot; grade <b>' + esc(open.grade || '') + '</b> (' + open.conf + '/5 from 4H, 1H, 15m, level, candle)<br>Entry zone ' + fmt(open.zone.lo) + ' to ' + fmt(open.zone.hi) + ' &middot; ' + esc(open.pattern || '') + '<br>Cancel if a 5m candle closes ' + (open.side === 1 ? 'below ' : 'above ') + fmt(open.invalid) + ' &middot; Size ' + Math.round((open.sizeMul || 1) * 100) + '% of normal<br>Targets: ' + (open.tpNames || []).map(esc).join(' / ') + (open.blockers && open.blockers.length ? '<br>Filters active: ' + open.blockers.map(esc).join(', ') : '') + '</div>' : '') + 
+        (open.style ? '<div class="' + (open.style === 'SWING' ? 'note' : 'warn') + '" style="margin:6px 0 0"><b>' + open.style + '</b>: ' + (open.style === 'SWING' ? 'strong higher-timeframe agreement and a far target. Hold for TP3. Move the stop to entry at TP1 and it stays open until TP3 or the stop.' : 'quick trade. Take profit at TP1 or TP2, stay alert and be ready to close if price stalls. After TP1 move the stop to entry.') + '</div>' : '') + (open.setupNo ? '<div class="note" style="margin:6px 0 0"><b>' + esc(open.setupName || '') + '</b> &middot; ' + esc(open.state || '') + ' &middot; grade <b>' + esc(open.grade || '') + '</b> (' + open.conf + '/5 from 4H, 1H, 15m, level, candle)<br>Entry zone ' + fmt(open.zone.lo) + ' to ' + fmt(open.zone.hi) + ' &middot; ' + esc(open.pattern || '') + '<br>Cancel if a 5m candle closes ' + (open.side === 1 ? 'below ' : 'above ') + fmt(open.invalid) + ' &middot; Size ' + Math.round((open.sizeMul || 1) * 100) + '% of normal<br>Targets: ' + (open.tpNames || []).map(esc).join(' / ') + (open.blockers && open.blockers.length ? '<br>Filters active: ' + open.blockers.map(esc).join(', ') : '') + '</div>' : '') + 
         (open.early ? '<div class="warn" style="margin:6px 0 0">EARLY SIGNAL. The candle is still forming, so this can vanish before it closes. A second alert comes if it is confirmed at the close.</div>' : '') + (open.counter ? '<div class="warn" style="margin:6px 0 0">COUNTER-TREND (*). Goes against the bigger trend, so use a smaller size and respect the stop.</div>' : open.lt ? '<div class="warn" style="margin:6px 0 0">SHORT-TERM (*). Follows the lower timeframes while the bigger ones disagree. Smaller size.</div>' : '') + (open.test ? '<div class="warn" style="margin:6px 0 0">TEST SIGNAL. Made up at the current price. Press Test signal again to clear.</div>' : '') + (function () { const g = riskGuard(); return '<div class="' + (g.stop ? 'warn' : 'note') + '" style="margin:6px 0 0">' + g.text + '</div>'; })() + '<div class="note" style="margin-top:4px" title="' + open.reasons.join('. ') + '">' + (open.conf != null ? '[' + open.conf + '/5] ' : '') + open.trigger + ' posted ' + hm(pi.t) + ' ' + TZ + '. Open <b class="num ' + (s.live >= 0 ? 'up' : 'dn') + '">' + (s.live >= 0 ? '+' : '') + s.live.toFixed(2) + 'R</b>, ' + Math.round(s.rem * 100) + '% running, risk $' + open.risk.toFixed(2) + '.</div>';
     } else {
       const bi = E.biasAt(cur, m), b = bi.bias, cl = E.closedAt(m, cur), last = cl[cl.length - 1];

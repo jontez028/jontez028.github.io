@@ -1718,8 +1718,24 @@ if (typeof module !== 'undefined') module.exports = Engine;
     try { const t = document.title; let k = 0; const iv = setInterval(() => { document.title = k++ % 2 ? t : '⚠ XAU SIGNAL'; if (k > 12) { clearInterval(iv); document.title = t; } }, 600); } catch (e) {}
   }
   /* Targets by the live price: the engine only knows candles that have closed, so the candle still forming is scanned here as well. */
+  // How far an early (not yet confirmed) idea has played out since its candle started: targets hit, or stopped.
+  function earlyProgress(o, t0) {
+    const base = E.S.base, side = o.side; let stop = o.sl, rem = 1, R = 0, stopped = false; const hit = [false, false, false];
+    for (let k = base.length - 1; k >= 0 && base[k].t >= t0; k--) { /* find start */ var from = k; }
+    if (typeof from === 'undefined') from = base.length - 1;
+    for (let k = from; k < base.length; k++) {
+      const b = base[k];
+      if (side === 1 ? b.l <= stop : b.h >= stop) { R += rem * ((stop - o.entry) * side / o.risk); rem = 0; stopped = true; break; }
+      for (let n = 0; n < 3; n++) {
+        if (hit[n]) continue;
+        if (side === 1 ? b.h >= o.tp[n] : b.l <= o.tp[n]) { hit[n] = true; const part = n < 2 ? 1 / 3 : rem; R += part * (n + 1); rem -= part; if (n === 0) stop = o.entry; if (n === 1) stop = o.tp[0]; } else break;
+      }
+      if (rem <= 1e-9) break;
+    }
+    return { R: R, rem: rem, hit: hit, stop: stop, stopped: stopped, done: stopped || hit[2] };
+  }
   function liveStatus(open, cur) {
-    if (open.early) return { R: 0, rem: 1, hit: [false, false, false], stop: open.sl, stopped: false, live: 0, px: E.price() };
+    if (open.early) { const p = earlyProgress(open, open.sigT); return { R: p.R, rem: p.rem, hit: p.hit, stop: p.stop, stopped: p.stopped, live: p.R + p.rem * ((E.price() - open.entry) * open.side / open.risk), px: E.price() }; }
     const s = E.statusAt(open, cur), tf = E.S.tfs[st.tf], base = E.S.base; if (!tf) return s;
     const j = E.lastDone(tf, cur), side = open.side, hit = s.hit.slice(); let stop = s.stop, rem = s.rem, R = s.R, stopped = false;
     // A target that was seen hit stays hit. The feed's candles can be a little lower than the price the trader sees, and the next refresh used to un-hit it.
@@ -1762,7 +1778,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
   /* Early scan: every second or two, every timeframe is read as if its forming candle closed now. A hit is an EARLY signal. It can still vanish before the close. */
   const EN = makeEngine(), earlySeen = {}; let scanReady = false;
   function scanEarly() {
-    if (!E.S.live || (st.mode !== 'twelve' && st.mode !== 'binance') || isClosed() || E.S.base.length < 600) { st.early = {}; return; }
+    if (!E.S.live || (st.mode !== 'twelve' && st.mode !== 'binance') || isClosed() || E.S.base.length < 600) { st.early = {}; st.earlyKeep = {}; return; }
     const base = E.S.base, now = Date.now() / 1000, next = {};
     try { EN.init(base, E.S.baseMin, base.length - 1, 'scan', false, false, st.daily); } catch (e) { return; }
     EN.S.list.forEach(m => {
@@ -1783,6 +1799,18 @@ if (typeof module !== 'undefined') module.exports = Engine;
         }
       }
     });
+    // Latch: an idea that showed on the forming candle stays on screen after the candle closes (or if the read flickers off),
+    // until its stop or TP3 is hit, a confirmed trade takes over, or 35 minutes pass. It is marked unconfirmed.
+    const keep = st.earlyKeep || (st.earlyKeep = {});
+    Object.keys(next).forEach(m => { keep[m] = next[m]; });
+    Object.keys(keep).forEach(m => {
+      if (next[m]) return;
+      const e = keep[m], m5 = +m;
+      if (E.openAt(m5, E.S.cursor) || now - e.barT > 2100) { delete keep[m]; return; }
+      const o = { side: e.sig.side, entry: e.sig.entry, sl: e.sig.sl, tp: e.sig.tp, risk: e.sig.risk }, p = earlyProgress(o, e.barT);
+      if (p.done) { delete keep[m]; return; }
+      next[m] = Object.assign({}, e, { kept: true });
+    });
     scanReady = true; st.early = next; st.dirtyEarly = true;
   }
   setInterval(() => { scanEarly(); if (st.dirtyEarly) { st.dirtyEarly = false; renderSignal(); renderTrendBox(); if (!st.tv) drawChart(); tvSig(); } }, 1500);
@@ -1798,7 +1826,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     const e = !isClosed() && st.early[m];
     if (e) {
       const tf = E.S.tfs[m]; if (!tf) return null; const sg = e.sig;
-      return { early: true, side: sg.side, entry: sg.entry, sl: sg.sl, tp: sg.tp, risk: sg.risk, score: sg.score, reasons: sg.reasons, trigger: 'EARLY ' + sg.trigger, counter: sg.counter, lt: sg.lt, sigIdx: E.lastDone(tf, cur) + 1, sigEnd: 0, sigT: e.barT, seenAt: e.at / 1000, ev: [], costR: 0, exitEnd: Infinity };
+      return { early: true, side: sg.side, entry: sg.entry, sl: sg.sl, tp: sg.tp, risk: sg.risk, score: sg.score, reasons: sg.reasons, trigger: 'EARLY ' + sg.trigger, kept: !!e.kept, counter: sg.counter, lt: sg.lt, sigIdx: E.lastDone(tf, cur) + 1, sigEnd: 0, sigT: e.barT, seenAt: e.at / 1000, ev: [], costR: 0, exitEnd: Infinity };
     }
     return null;
   }
@@ -2143,7 +2171,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
       }).join('') + '</div>' +
         '<div class="score" style="margin:8px 0 2px"><span class="lbl">Score</span><div class="bar"><i style="width:' + open.score + '%"></i></div><span class="num">' + open.score + '</span></div>' +
         (open.style ? '<div class="' + (open.style === 'SWING' ? 'note' : 'warn') + '" style="margin:6px 0 0"><b>' + open.style + '</b>: ' + (open.style === 'SWING' ? 'strong higher-timeframe agreement and a far target. Hold for TP3. Move the stop to entry at TP1 and it stays open until TP3 or the stop.' : 'quick trade. Take profit at TP1 or TP2, stay alert and be ready to close if price stalls. After TP1 move the stop to entry.') + '</div>' : '') + (open.setupNo ? '<div class="note" style="margin:6px 0 0"><b>' + esc(open.setupName || '') + '</b> &middot; ' + esc(open.state || '') + ' &middot; grade <b>' + esc(open.grade || '') + '</b> (' + open.conf + '/5 from 4H, 1H, 15m, level, candle)<br>Entry zone ' + fmt(open.zone.lo) + ' to ' + fmt(open.zone.hi) + ' &middot; ' + esc(open.pattern || '') + '<br>Cancel if a 5m candle closes ' + (open.side === 1 ? 'below ' : 'above ') + fmt(open.invalid) + ' &middot; Size ' + Math.round((open.sizeMul || 1) * 100) + '% of normal<br>Targets: ' + (open.tpNames || []).map(esc).join(' / ') + (open.blockers && open.blockers.length ? '<br>Filters active: ' + open.blockers.map(esc).join(', ') : '') + '</div>' : '') + 
-        (open.early ? '<div class="warn" style="margin:6px 0 0">EARLY SIGNAL. The candle is still forming, so this can vanish before it closes. A second alert comes if it is confirmed at the close.</div>' : '') + (open.counter ? '<div class="warn" style="margin:6px 0 0">COUNTER-TREND (*). Goes against the bigger trend, so use a smaller size and respect the stop.</div>' : open.lt ? '<div class="warn" style="margin:6px 0 0">SHORT-TERM (*). Follows the lower timeframes while the bigger ones disagree. Smaller size.</div>' : '') + (open.test ? '<div class="warn" style="margin:6px 0 0">TEST SIGNAL. Made up at the current price. Press Test signal again to clear.</div>' : '') + (function () { const g = riskGuard(); return '<div class="' + (g.stop ? 'warn' : 'note') + '" style="margin:6px 0 0">' + g.text + '</div>'; })() + '<div class="note" style="margin-top:4px" title="' + open.reasons.join('. ') + '">' + (open.conf != null ? '[' + open.conf + '/5] ' : '') + open.trigger + ' posted ' + hm(pi.t) + ' ' + TZ + '. Open <b class="num ' + (s.live >= 0 ? 'up' : 'dn') + '">' + (s.live >= 0 ? '+' : '') + s.live.toFixed(2) + 'R</b>, ' + Math.round(s.rem * 100) + '% running, risk $' + open.risk.toFixed(2) + '.</div>';
+        (open.early ? '<div class="warn" style="margin:6px 0 0">' + (open.kept ? 'UNCONFIRMED IDEA, kept on screen. The candle closed without confirming it, but it stays here, with targets tracked, until its stop or TP3 is hit or 35 minutes pass. It is not a confirmed setup.' : 'EARLY SIGNAL. The candle is still forming, so it can change before it closes. If it does not confirm it stays here marked unconfirmed until its stop or TP3 is hit.') + '</div>' : '') + (open.counter ? '<div class="warn" style="margin:6px 0 0">COUNTER-TREND (*). Goes against the bigger trend, so use a smaller size and respect the stop.</div>' : open.lt ? '<div class="warn" style="margin:6px 0 0">SHORT-TERM (*). Follows the lower timeframes while the bigger ones disagree. Smaller size.</div>' : '') + (open.test ? '<div class="warn" style="margin:6px 0 0">TEST SIGNAL. Made up at the current price. Press Test signal again to clear.</div>' : '') + (function () { const g = riskGuard(); return '<div class="' + (g.stop ? 'warn' : 'note') + '" style="margin:6px 0 0">' + g.text + '</div>'; })() + '<div class="note" style="margin-top:4px" title="' + open.reasons.join('. ') + '">' + (open.conf != null ? '[' + open.conf + '/5] ' : '') + open.trigger + ' posted ' + hm(pi.t) + ' ' + TZ + '. Open <b class="num ' + (s.live >= 0 ? 'up' : 'dn') + '">' + (s.live >= 0 ? '+' : '') + s.live.toFixed(2) + 'R</b>, ' + Math.round(s.rem * 100) + '% running, risk $' + open.risk.toFixed(2) + '.</div>';
     } else {
       const bi = E.biasAt(cur, m), b = bi.bias, cl = E.closedAt(m, cur), last = cl[cl.length - 1];
       pill.textContent = 'Wait'; pill.className = 'pill wait';

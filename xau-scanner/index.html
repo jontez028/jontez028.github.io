@@ -251,6 +251,7 @@ body.client #testSig, body.client #btOpen2, body.client #snapCard, body.client #
   <main class="main">
     <section class="card chartcard">
       <div id="newsBar" style="margin:0 0 8px"></div>
+      <div class="seg" id="smcSeg" role="group" aria-label="Smart money drawings" style="margin:0 0 8px;flex-wrap:wrap;height:auto"></div>
       <div class="tools">
         <div class="seg" id="tfSeg" role="group" aria-label="Timeframe"></div>
         <span id="live" class="livetag">Connecting</span>
@@ -1923,6 +1924,136 @@ if (typeof module !== 'undefined') module.exports = Engine;
     dark: { bg: '#0b111c', grid: '#18212f', axis: '#d6dde6', mute: '#7b8796', up: '#4c8dff', dn: '#f0525e', tp: '#27b57c', sl: '#e5535f', e20: '#d9ae4a', e50: '#6f8fb8', xh: '#d6dde6', xhText: '#080b10', entry: '#7b8796' }
   };
   const lb = (arr, t) => { let lo = 0, hi = arr.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid].t < t) lo = mid + 1; else hi = mid; } return lo; };
+  /* ---------- Smart money concepts: market structure, order blocks, equal highs/lows, fair value gaps, strong/weak levels, premium/discount ----------
+     Written from the standard SMC ideas and the settings of the indicator you shared (swing length 50, internal length 5, equal H/L length 3 and
+     threshold 0.1 x ATR(200), high-volatility bars swapped for order blocks, order blocks mitigated by high/low, auto fair value gap threshold). */
+  const SMC = { on: true, k: { swing: true, internal: true, ob: true, eq: true, fvg: true, hl: true, zones: true }, cache: {} };
+  try { const v = JSON.parse(localStorage.getItem('xau.smc') || 'null'); if (v && v.k) { SMC.on = v.on !== false; Object.assign(SMC.k, v.k); } } catch (e) {}
+  function smcSave() { try { localStorage.setItem('xau.smc', JSON.stringify({ on: SMC.on, k: SMC.k })); } catch (e) {} }
+  function smcCompute(tf, j) {
+    const B = tf.bars; if (j < 60 || !B[j]) return null;
+    const key = tf.m + ':' + j + ':' + B[j].t; if (SMC.cache.key === key) return SMC.cache.val;
+    const s0 = Math.max(0, j - 1500), tr = [], atr = [], pH = [], pL = []; let sum = 0;
+    for (let i = s0; i <= j; i++) {
+      const t = i > s0 ? Math.max(B[i].h - B[i].l, Math.abs(B[i].h - B[i - 1].c), Math.abs(B[i].l - B[i - 1].c)) : B[i].h - B[i].l;
+      tr[i] = t; sum += t; if (i - 200 >= s0) sum -= tr[i - 200]; atr[i] = sum / Math.min(200, i - s0 + 1);
+      const hv = (B[i].h - B[i].l) >= 2 * atr[i]; pH[i] = hv ? B[i].l : B[i].h; pL[i] = hv ? B[i].h : B[i].l;
+    }
+    const mkDet = size => ({ size: size, leg: 0, hi: null, lo: null, trend: 0 });
+    const sw = mkDet(50), it = mkDet(5), eqd = mkDet(3);
+    const events = [], obs = [], eqs = [], fvgs = [], trail = { top: -Infinity, bottom: Infinity, topIdx: s0, botIdx: s0 };
+    let cumAbs = 0, cumN = 0;
+    const pivots = (det, i, onHi, onLo) => {
+      const p = i - det.size; if (p < s0) return;
+      let mx = -Infinity, mn = Infinity; for (let q = p + 1; q <= i; q++) { if (B[q].h > mx) mx = B[q].h; if (B[q].l < mn) mn = B[q].l; }
+      const prev = det.leg; if (B[p].h > mx) det.leg = 0; else if (B[p].l < mn) det.leg = 1;
+      if (det.leg !== prev) {
+        if (det.leg === 1) { const o = det.lo; det.lo = { lvl: B[p].l, last: o ? o.lvl : null, idx: p, crossed: false }; onLo && onLo(det.lo, o); }
+        else { const o = det.hi; det.hi = { lvl: B[p].h, last: o ? o.lvl : null, idx: p, crossed: false }; onHi && onHi(det.hi, o); }
+      }
+    };
+    const brk = (det, internal, i) => {
+      const c = B[i].c, cp = B[i - 1].c;
+      if (det.hi && !det.hi.crossed && cp <= det.hi.lvl && c > det.hi.lvl && (!internal || !sw.hi || det.hi.lvl !== sw.hi.lvl)) {
+        events.push({ k: det.trend === -1 ? 'CHoCH' : 'BOS', dir: 1, lvl: det.hi.lvl, from: det.hi.idx, to: i, internal: internal });
+        det.hi.crossed = true; det.trend = 1;
+        let x = det.hi.idx; for (let q = det.hi.idx; q < i; q++) if (pL[q] < pL[x]) x = q;
+        obs.push({ bias: 1, hi: pH[x], lo: pL[x], idx: x, internal: internal });
+      }
+      if (det.lo && !det.lo.crossed && cp >= det.lo.lvl && c < det.lo.lvl && (!internal || !sw.lo || det.lo.lvl !== sw.lo.lvl)) {
+        events.push({ k: det.trend === 1 ? 'CHoCH' : 'BOS', dir: -1, lvl: det.lo.lvl, from: det.lo.idx, to: i, internal: internal });
+        det.lo.crossed = true; det.trend = -1;
+        let x = det.lo.idx; for (let q = det.lo.idx; q < i; q++) if (pH[q] > pH[x]) x = q;
+        obs.push({ bias: -1, hi: pH[x], lo: pL[x], idx: x, internal: internal });
+      }
+    };
+    for (let i = s0 + 1; i <= j; i++) {
+      const b = B[i];
+      // trailing strong/weak extremes
+      if (b.h >= trail.top) { trail.top = b.h; trail.topIdx = i; } if (b.l <= trail.bottom) { trail.bottom = b.l; trail.botIdx = i; }
+      pivots(sw, i, h => { trail.top = h.lvl; trail.topIdx = h.idx; }, l => { trail.bottom = l.lvl; trail.botIdx = l.idx; });
+      pivots(it, i);
+      pivots(eqd, i, (h, o) => { if (o && Math.abs(o.lvl - h.lvl) < 0.1 * atr[i]) eqs.push({ hi: true, lvl: h.lvl, from: o.idx, to: h.idx, prevLvl: o.lvl }); },
+        (l, o) => { if (o && Math.abs(o.lvl - l.lvl) < 0.1 * atr[i]) eqs.push({ hi: false, lvl: l.lvl, from: o.idx, to: l.idx, prevLvl: o.lvl }); });
+      brk(it, true, i); brk(sw, false, i);
+      for (let q = obs.length - 1; q >= 0; q--) { const o = obs[q]; if ((o.bias === -1 && b.h > o.hi) || (o.bias === 1 && b.l < o.lo)) obs.splice(q, 1); }
+      // fair value gaps (auto threshold: the middle candle body must be well above the average body)
+      for (let q = fvgs.length - 1; q >= 0; q--) { const f = fvgs[q]; if ((f.bias === 1 && b.l < f.lo) || (f.bias === -1 && b.h > f.hi)) fvgs.splice(q, 1); }
+      if (i >= s0 + 2) {
+        const c1 = B[i - 1], d = (c1.c - c1.o) / (c1.o * 100); cumAbs += Math.abs(d); cumN++; const th = cumAbs / cumN * 2;
+        if (b.l > B[i - 2].h && c1.c > B[i - 2].h && d > th) fvgs.push({ bias: 1, lo: B[i - 2].h, hi: b.l, idx: i - 1 });
+        else if (b.h < B[i - 2].l && c1.c < B[i - 2].l && -d > th) fvgs.push({ bias: -1, lo: b.h, hi: B[i - 2].l, idx: i - 1 });
+      }
+    }
+    const val = { events: events, obs: obs, eqs: eqs, fvgs: fvgs.slice(-20), trail: trail, swing: sw.trend, internal: it.trend, j: j, atr: atr[j] };
+    SMC.cache = { key: key, val: val }; return val;
+  }
+  const SMC_G = '#089981', SMC_R = '#F23645';
+  // boxes go under the candles
+  function smcBoxes(g, tf, j, X, Y, first, lastIdx, plotW, padT, plotH, step) {
+    if (!SMC.on) return; const d = smcCompute(tf, j); if (!d) return;
+    const box = (i0, y1, y2, col, i1) => { const xa = Math.max(0, X(i0) - step / 2), xb = i1 == null ? plotW : Math.min(plotW, X(i1)); if (xb <= xa || y2 < padT || y1 > padT + plotH) return; g.fillStyle = col; g.fillRect(xa, Math.min(y1, y2), xb - xa, Math.max(2, Math.abs(y2 - y1))); };
+    if (SMC.k.zones && isFinite(d.trail.top) && isFinite(d.trail.bottom)) {
+      const t = d.trail.top, b = d.trail.bottom, i0 = Math.min(d.trail.topIdx, d.trail.botIdx);
+      box(i0, Y(t), Y(0.95 * t + 0.05 * b), 'rgba(242,54,69,0.10)');
+      box(i0, Y(0.525 * t + 0.475 * b), Y(0.525 * b + 0.475 * t), 'rgba(135,139,148,0.10)');
+      box(i0, Y(0.95 * b + 0.05 * t), Y(b), 'rgba(8,153,129,0.10)');
+    }
+    if (SMC.k.fvg) d.fvgs.forEach(f => box(f.idx, Y(f.hi), Y(f.lo), f.bias === 1 ? 'rgba(0,255,104,0.16)' : 'rgba(255,0,8,0.16)'));
+    if (SMC.k.ob) {
+      const pick = (internal, n) => d.obs.filter(o => o.internal === internal).slice(-n);
+      pick(false, 5).forEach(o => box(o.idx, Y(o.hi), Y(o.lo), o.bias === 1 ? 'rgba(24,72,204,0.20)' : 'rgba(178,40,51,0.20)'));
+      pick(true, 5).forEach(o => box(o.idx, Y(o.hi), Y(o.lo), o.bias === 1 ? 'rgba(49,121,245,0.18)' : 'rgba(247,124,128,0.18)'));
+    }
+  }
+  // lines and labels go over the candles
+  function smcLines(g, tf, j, X, Y, first, lastIdx, plotW, padT, plotH, step) {
+    if (!SMC.on) return; const d = smcCompute(tf, j); if (!d) return;
+    g.save(); g.textBaseline = 'middle'; g.textAlign = 'center';
+    const inY = y => y >= padT - 4 && y <= padT + plotH + 4;
+    const lab = (txt, x, y, col, size, above) => { g.font = (size > 10 ? '700 ' : '600 ') + size + 'px "IBM Plex Mono", monospace'; g.fillStyle = col; g.fillText(txt, x, y + (above ? -7 : 7)); };
+    const evs = d.events.filter(e => e.to >= first && e.from <= lastIdx && ((e.internal && SMC.k.internal) || (!e.internal && SMC.k.swing))).slice(-40);
+    evs.forEach(e => {
+      const y = Y(e.lvl); if (!inY(y)) return; const x1 = Math.max(0, X(e.from)), x2 = Math.min(plotW, X(e.to)); if (x2 <= x1) return;
+      const col = e.dir === 1 ? SMC_G : SMC_R; g.strokeStyle = col; g.lineWidth = e.internal ? 1 : 1.4; g.setLineDash(e.internal ? [4, 3] : []);
+      g.beginPath(); g.moveTo(x1, Math.round(y) + .5); g.lineTo(x2, Math.round(y) + .5); g.stroke(); g.setLineDash([]);
+      lab(e.k, (x1 + x2) / 2, y, col, e.internal ? 9 : 11, e.dir === 1);
+    });
+    if (SMC.k.eq) d.eqs.filter(e => e.to >= first && e.from <= lastIdx).slice(-10).forEach(e => {
+      const y1 = Y(e.prevLvl), y2 = Y(e.lvl); if (!inY(y1)) return; const col = e.hi ? SMC_R : SMC_G, x1 = Math.max(0, X(e.from)), x2 = Math.min(plotW, X(e.to));
+      g.strokeStyle = col; g.lineWidth = 1; g.setLineDash([1, 3]); g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); g.setLineDash([]);
+      lab(e.hi ? 'EQH' : 'EQL', (x1 + x2) / 2, (y1 + y2) / 2, col, 9, e.hi);
+    });
+    if (SMC.k.hl && isFinite(d.trail.top)) {
+      const t = d.trail.top, b = d.trail.bottom;
+      [[t, d.trail.topIdx, SMC_R, d.swing === -1 ? 'Strong High' : 'Weak High', true], [b, d.trail.botIdx, SMC_G, d.swing === 1 ? 'Strong Low' : 'Weak Low', false]].forEach(a => {
+        const y = Y(a[0]); if (!inY(y)) return; const x1 = Math.max(0, X(a[1]));
+        g.strokeStyle = a[2]; g.lineWidth = 1; g.beginPath(); g.moveTo(x1, Math.round(y) + .5); g.lineTo(plotW, Math.round(y) + .5); g.stroke();
+        g.textAlign = 'right'; lab(a[3], plotW - 4, y, a[2], 10, a[4]); g.textAlign = 'center';
+      });
+    }
+    g.restore();
+  }
+  // plain-language read for the signal panel
+  function smcNote(open) {
+    try {
+      if (!SMC.on || !open) return '';
+      const tf = E.S.tfs[st.tf], cur = E.S.cursor, j = E.lastDone(tf, cur), d = smcCompute(tf, j); if (!d) return '';
+      const px = E.price(), name = v => v === 1 ? 'bullish' : v === -1 ? 'bearish' : 'unclear', f2 = v => v.toFixed(2);
+      const rng = d.trail.top - d.trail.bottom, pos = rng > 0 ? (px - d.trail.bottom) / rng : 0.5, zone = pos > 0.525 ? (pos > 0.95 ? 'premium (expensive)' : 'upper half') : pos < 0.475 ? (pos < 0.05 ? 'discount (cheap)' : 'lower half') : 'equilibrium';
+      const last = d.events.filter(e => !e.internal).slice(-1)[0], lastI = d.events.filter(e => e.internal).slice(-1)[0];
+      const below = d.obs.filter(o => o.hi < px).sort((a, b) => b.hi - a.hi)[0], above = d.obs.filter(o => o.lo > px).sort((a, b) => a.lo - b.lo)[0];
+      const side = open.side, withSwing = d.swing === side, withInt = d.internal === side;
+      const verdict = withSwing && (side === 1 ? pos < 0.5 : pos > 0.5) ? 'Strong: with the swing trend and from the ' + (side === 1 ? 'cheap' : 'expensive') + ' side.' : withSwing ? 'With the swing trend.' : d.swing === 0 ? 'Swing trend unclear.' : 'Against the swing trend. Treat as a counter-trend trade, smaller size, quicker profits.';
+      return '<div class="note" style="margin:6px 0 0"><b>SMC read</b> (' + E.LABEL[st.tf] + '): swing ' + name(d.swing) + (last ? ' (last ' + last.k + ' ' + (last.dir === 1 ? 'up' : 'down') + ' through ' + f2(last.lvl) + ')' : '') + ', internal ' + name(d.internal) + (lastI ? ' (last ' + lastI.k + ')' : '') + '. Price is in the ' + zone + ' of the swing range ' + f2(d.trail.bottom) + ' to ' + f2(d.trail.top) + '.' + (below ? ' Nearest order block below ' + f2(below.lo) + ' to ' + f2(below.hi) + ' (' + (below.bias === 1 ? 'demand' : 'supply') + ').' : '') + (above ? ' Above ' + f2(above.lo) + ' to ' + f2(above.hi) + ' (' + (above.bias === 1 ? 'demand' : 'supply') + ').' : '') + ' ' + (withInt ? 'Internal structure agrees.' : 'Internal structure disagrees.') + ' ' + verdict + '</div>';
+    } catch (e) { return ''; }
+  }
+  function smcBuildUi() {
+    const el = $('#smcSeg'); if (!el) return;
+    const items = [['on', 'SMC'], ['swing', 'BOS/CHoCH'], ['internal', 'Internal'], ['ob', 'Order blocks'], ['eq', 'EQH/EQL'], ['hl', 'Strong/Weak'], ['fvg', 'FVG'], ['zones', 'Prem/Disc']];
+    el.innerHTML = items.map(a => '<button type="button" data-k="' + a[0] + '" aria-pressed="' + (a[0] === 'on' ? SMC.on : SMC.k[a[0]]) + '">' + a[1] + '</button>').join('');
+    el.onclick = ev => { const b = ev.target.closest('button'); if (!b) return; const k = b.dataset.k; if (k === 'on') SMC.on = !SMC.on; else SMC.k[k] = !SMC.k[k]; b.setAttribute('aria-pressed', String(k === 'on' ? SMC.on : SMC.k[k])); smcSave(); drawChart(); renderSignal(); };
+  }
   function drawChart() {
     if (st.tv) return;
     const cv = $('#chart'), dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
@@ -1987,6 +2118,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
       g.fillStyle = T.sl + '14'; g.fillRect(x1, Math.min(Y(t.entry), Y(t.sl)), x2 - x1, Math.abs(Y(t.sl) - Y(t.entry)));
       g.fillStyle = T.tp + '14'; g.fillRect(x1, Math.min(Y(t.entry), Y(t.tp[2])), x2 - x1, Math.abs(Y(t.tp[2]) - Y(t.entry)));
     });
+    smcBoxes(g, tf, j, X, Y, first, lastIdx, plotW, padT, plotH, step);
     // candles
     const bw = Math.max(1, Math.round(step * 0.62));
     for (let k = k0; k <= k1; k++) {
@@ -1997,6 +2129,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
       if (b.forming) { g.fillStyle = col + '66'; g.fillRect(x - bw / 2, y1, bw, bh); g.strokeRect(x - bw / 2 + .5, y1 + .5, bw - 1, Math.max(0, bh - 1)); }
       else g.fillRect(x - bw / 2, y1, bw, bh);
     }
+    smcLines(g, tf, j, X, Y, first, lastIdx, plotW, padT, plotH, step);
     if (st.ema) [[tf.e20, T.e20], [tf.e50, T.e50]].forEach(a2 => {
       g.strokeStyle = a2[1]; g.lineWidth = 1.3; g.beginPath(); let on = false;
       for (let k = k0; k <= Math.min(j, lastIdx); k++) { const x = X(k), y = Y(a2[0][k]); if (!on) { g.moveTo(x, y); on = true; } else g.lineTo(x, y); }
@@ -2177,7 +2310,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
         return '<div class="tkrow ' + (isSl ? 'sl' : isEn ? 'en' : 'tp' + (done ? ' done' : '')) + '"><span class="n">' + r[0] + (done ? ' &#10003;' : '') + '</span><span class="p">' + fmt(r[1]) + '</span><span class="d">' + (done ? 'HIT' : d) + '</span></div>';
       }).join('') + '</div>' +
         '<div class="score" style="margin:8px 0 2px"><span class="lbl">Score</span><div class="bar"><i style="width:' + open.score + '%"></i></div><span class="num">' + open.score + '</span></div>' +
-        (open.blockers && open.blockers.length ? '<div class="warn" style="margin:6px 0 0"><b>CAUTION</b>: ' + esc(open.blockers.join(', ')) + '. The setup is valid but a filter flags poor conditions. Smaller size or wait for a cleaner entry.</div>' : '') + (open.style ? '<div class="' + (open.style === 'SWING' ? 'note' : 'warn') + '" style="margin:6px 0 0"><b>' + open.style + '</b>: ' + (open.style === 'SWING' ? 'strong higher-timeframe agreement and a far target. Hold for TP3. Move the stop to entry at TP1 and it stays open until TP3 or the stop.' : 'quick trade. Take profit at TP1 or TP2, stay alert and be ready to close if price stalls. After TP1 move the stop to entry.') + '</div>' : '') + (open.setupNo ? '<div class="note" style="margin:6px 0 0"><b>' + esc(open.setupName || '') + '</b> &middot; ' + esc(open.state || '') + ' &middot; grade <b>' + esc(open.grade || '') + '</b> (' + open.conf + '/5 from 4H, 1H, 15m, level, candle)<br>Entry zone ' + fmt(open.zone.lo) + ' to ' + fmt(open.zone.hi) + ' &middot; ' + esc(open.pattern || '') + '<br>Cancel if a 5m candle closes ' + (open.side === 1 ? 'below ' : 'above ') + fmt(open.invalid) + ' &middot; Size ' + Math.round((open.sizeMul || 1) * 100) + '% of normal<br>Targets: ' + (open.tpNames || []).map(esc).join(' / ') + (open.blockers && open.blockers.length ? '<br>Filters active: ' + open.blockers.map(esc).join(', ') : '') + '</div>' : '') + 
+        (open.blockers && open.blockers.length ? '<div class="warn" style="margin:6px 0 0"><b>CAUTION</b>: ' + esc(open.blockers.join(', ')) + '. The setup is valid but a filter flags poor conditions. Smaller size or wait for a cleaner entry.</div>' : '') + smcNote(open) + (open.style ? '<div class="' + (open.style === 'SWING' ? 'note' : 'warn') + '" style="margin:6px 0 0"><b>' + open.style + '</b>: ' + (open.style === 'SWING' ? 'strong higher-timeframe agreement and a far target. Hold for TP3. Move the stop to entry at TP1 and it stays open until TP3 or the stop.' : 'quick trade. Take profit at TP1 or TP2, stay alert and be ready to close if price stalls. After TP1 move the stop to entry.') + '</div>' : '') + (open.setupNo ? '<div class="note" style="margin:6px 0 0"><b>' + esc(open.setupName || '') + '</b> &middot; ' + esc(open.state || '') + ' &middot; grade <b>' + esc(open.grade || '') + '</b> (' + open.conf + '/5 from 4H, 1H, 15m, level, candle)<br>Entry zone ' + fmt(open.zone.lo) + ' to ' + fmt(open.zone.hi) + ' &middot; ' + esc(open.pattern || '') + '<br>Cancel if a 5m candle closes ' + (open.side === 1 ? 'below ' : 'above ') + fmt(open.invalid) + ' &middot; Size ' + Math.round((open.sizeMul || 1) * 100) + '% of normal<br>Targets: ' + (open.tpNames || []).map(esc).join(' / ') + (open.blockers && open.blockers.length ? '<br>Filters active: ' + open.blockers.map(esc).join(', ') : '') + '</div>' : '') + 
         (!open.early && !open.test ? '<div class="note" style="margin:6px 0 0"><b>CONFIRMED</b>' + (st.confirmed[st.tf + ':' + open.sigT] ? ' (it was shown early, the candle closed and the setup passed)' : ': the candle closed and the setup passed') + '.</div>' : '') + (open.early ? '<div class="warn" style="margin:6px 0 0">' + (open.kept ? 'UNCONFIRMED IDEA, kept on screen. The candle closed without confirming it, but it stays here, with targets tracked, until its stop or TP3 is hit or 3 hours pass. It is not a confirmed setup.' : 'EARLY SIGNAL. The candle is still forming, so it can change before it closes. If it does not confirm it stays here marked unconfirmed until its stop or TP3 is hit.') + '</div>' : '') + (open.counter ? '<div class="warn" style="margin:6px 0 0">COUNTER-TREND (*). Goes against the bigger trend, so use a smaller size and respect the stop.</div>' : open.lt ? '<div class="warn" style="margin:6px 0 0">SHORT-TERM (*). Follows the lower timeframes while the bigger ones disagree. Smaller size.</div>' : '') + (open.test ? '<div class="warn" style="margin:6px 0 0">TEST SIGNAL. Made up at the current price. Press Test signal again to clear.</div>' : '') + (function () { const g = riskGuard(); return '<div class="' + (g.stop ? 'warn' : 'note') + '" style="margin:6px 0 0">' + g.text + '</div>'; })() + '<div class="note" style="margin-top:4px" title="' + open.reasons.join('. ') + '">' + (open.conf != null ? '[' + open.conf + '/5] ' : '') + open.trigger + ' posted ' + hm(pi.t) + ' ' + TZ + '. Open <b class="num ' + (s.live >= 0 ? 'up' : 'dn') + '">' + (s.live >= 0 ? '+' : '') + s.live.toFixed(2) + 'R</b>, ' + Math.round(s.rem * 100) + '% running, risk $' + open.risk.toFixed(2) + '.</div>';
     } else {
       const bi = E.biasAt(cur, m), b = bi.bias, cl = E.closedAt(m, cur), last = cl[cl.length - 1];
@@ -2362,6 +2495,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     const dn = new Date(now).toDateString(), rows = list.slice(0, 8).map(e => '<tr><td>' + (new Date(e.t).toDateString() === dn ? 'Today' : new Date(e.t).toLocaleDateString([], { weekday: 'short' })) + ' ' + nt(e.t) + '</td><td><b class="' + (e.impact === 'High' ? 'dn' : 'gold') + '">' + e.impact + '</b></td><td>' + esc(e.title) + '</td><td>' + esc(e.forecast || '') + '</td><td>' + esc(e.previous || '') + '</td></tr>').join('');
     el.innerHTML = '<div class="' + cls + '" style="margin:0 0 4px">' + top + '</div><details><summary class="lbl" style="cursor:pointer">Upcoming USD news (Forex Factory)</summary><div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:12px"><tr><th>Time (' + TZ + ')</th><th>Impact</th><th>Event</th><th>Forecast</th><th>Previous</th></tr>' + rows + '</table></div></details>';
   }
+  smcBuildUi();
   setTimeout(newsLoad, 1500); setInterval(newsLoad, 5 * 60e3); setInterval(newsRender, 1000);
   const sbErr = j => (j && (j.msg || j.error_description || j.message || j.error)) || 'Something went wrong. Try again.';
   async function loadMe() {

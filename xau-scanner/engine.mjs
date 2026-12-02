@@ -766,7 +766,7 @@ const makeEngine = function () {
     if (!(fb.l <= sig.entry && sig.entry <= fb.h)) return null; // limit at signal close not touched
     const side = sig.side, risk = sig.risk, entry = sig.entry;
     let rem = 1, R = 0, stop = sig.sl, ev = [], hit = [false, false, false], exit = null;
-    const MB0 = sig.maxBars || P.maxBars; let MB = MB0; const HOLD = 288; // after TP1 the stop is at entry, so the trade stays open (up to 24h) until stop or TP3
+    const MB0 = sig.maxBars || P.maxBars; const HOLD = 288; let MB = Math.max(MB0, HOLD); // a trade is never closed by a clock: it stays open until its stop or a target is hit (24h safety cap only)
     for (let j = fi; j < bars.length && j <= fi + MB; j++) {
       const bb = bars[j];
       if (side === 1 ? bb.l <= stop : bb.h >= stop) {

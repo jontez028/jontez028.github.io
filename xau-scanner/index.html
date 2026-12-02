@@ -2487,11 +2487,15 @@ if (typeof module !== 'undefined') module.exports = Engine;
   }
   function newsRender() {
     const el = $('#newsBar'); if (!el) return;
-    if (!NEWS.at) { el.innerHTML = ''; return; }
+    if (!NEWS.at) { el.innerHTML = ''; NEWS.built = false; return; }
+    // the countdown line is updated every second; the list is only rebuilt when its content changes, so an open dropdown stays open
+    if (!NEWS.built) { el.innerHTML = '<div id="newsTop"></div><div id="newsList"></div>'; NEWS.built = true; NEWS.listHtml = ''; }
+    const topEl = $('#newsTop'), listEl = $('#newsList');
+    const put = (topHtml, listHtml) => { if (topEl.innerHTML !== topHtml) topEl.innerHTML = topHtml; if (listHtml !== NEWS.listHtml) { const was = listEl.querySelector('details'); const open = !!(was && was.open); listEl.innerHTML = listHtml; if (open) { const d = listEl.querySelector('details'); if (d) d.open = true; } NEWS.listHtml = listHtml; } };
     const now = Date.now(), nt = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
     const cd = ms => { const m = Math.floor(ms / 60000), sec = Math.floor(ms / 1000) % 60; return m >= 120 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + ':' + pad2(sec); };
     const list = NEWS.rows.map(e => Object.assign({ t: new Date(e.ts).getTime() }, e)).filter(e => e.t > now - 15 * 60e3);
-    if (!list.length) { el.innerHTML = '<div class="note">News (Forex Factory): no USD high or medium impact events in the next 7 days.</div>'; return; }
+    if (!list.length) { put('<div class="note">News (Forex Factory): no USD high or medium impact events in the next 7 days.</div>', ''); return; }
     const hi = list.filter(e => e.impact === 'High'), nx = hi.find(e => e.t > now - 5 * 60e3) || null;
     let top = '', cls = 'note';
     if (nx) {
@@ -2502,7 +2506,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
       [30, 15, 5].forEach(w => { const k = nx.id + w; if (d > 0 && d <= w * 60e3 && !NEWS.said[k] && NEWS.at) { NEWS.said[k] = 1; if (st.alerts) beep('News in ' + w + ' minutes. ' + nx.title); } });
     } else top = 'No high impact USD news ahead this week.';
     const dn = new Date(now).toDateString(), rows = list.slice(0, 8).map(e => '<tr><td>' + (new Date(e.t).toDateString() === dn ? 'Today' : new Date(e.t).toLocaleDateString([], { weekday: 'short' })) + ' ' + nt(e.t) + '</td><td><b class="' + (e.impact === 'High' ? 'dn' : 'gold') + '">' + e.impact + '</b></td><td>' + esc(e.title) + '</td><td>' + esc(e.forecast || '') + '</td><td>' + esc(e.previous || '') + '</td></tr>').join('');
-    el.innerHTML = '<div class="' + cls + '" style="margin:0 0 4px">' + top + '</div><details><summary class="lbl" style="cursor:pointer">Upcoming USD news (Forex Factory)</summary><div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:12px"><tr><th>Time (' + TZ + ')</th><th>Impact</th><th>Event</th><th>Forecast</th><th>Previous</th></tr>' + rows + '</table></div></details>';
+    put('<div class="' + cls + '" style="margin:0 0 4px">' + top + '</div>', '<details><summary class="lbl" style="cursor:pointer">Upcoming USD news (Forex Factory)</summary><div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:12px"><tr><th>Time (' + TZ + ')</th><th>Impact</th><th>Event</th><th>Forecast</th><th>Previous</th></tr>' + rows + '</table></div></details>');
   }
   smcBuildUi();
   setTimeout(newsLoad, 1500); setInterval(newsLoad, 5 * 60e3); setInterval(newsRender, 1000);

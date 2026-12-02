@@ -245,7 +245,15 @@ table.t td { padding: 5px 8px 5px 0; border-bottom: 1px solid var(--line); white
 /* clients (signed in, not admin) do not get the backtest or the test signal; the admin keeps everything */
 body.client .xtra, body.client #smcDd, body.client #acctOpen, body.client .side > .card:nth-child(2), body.client .bottom .mm, body.client .bottom .stat, body.client #newsList, body.client #tbHdr ~ .r { display: none !important; }
 body.client #testSig, body.client #btOpen2, body.client #snapCard, body.client #dataOpen, body.client #paneH > div:first-child { display: none !important; }
-@media (max-width: 960px) { .acts { flex-wrap: wrap; } }
+@media (max-width: 960px) { .acts { flex-wrap: wrap; } body.client .side { order: -1; } #chart { touch-action: pan-y; } }
+#scrollRail { display: none; }
+@media (max-width: 960px) {
+  body { padding-right: 40px; box-sizing: border-box; }
+  #scrollRail { display: flex; flex-direction: column; align-items: center; position: fixed; right: 3px; top: 50%; transform: translateY(-50%); height: 56vh; width: 34px; z-index: 45; background: rgba(15,20,28,.72); border: 1px solid #263042; border-radius: 17px; padding: 4px 0; touch-action: none; -webkit-user-select: none; user-select: none; backdrop-filter: blur(3px); }
+  #scrollRail button { flex: none; width: 30px; height: 34px; border: 0; background: transparent; color: #d9a93f; font-size: 16px; line-height: 1; touch-action: none; }
+  #srTrack { position: relative; flex: 1; width: 100%; touch-action: none; }
+  #srThumb { position: absolute; left: 6px; right: 6px; top: 0; height: 44px; border-radius: 10px; background: #d9a93f; opacity: .9; }
+}
 </style>
 
 <div class="app">
@@ -319,6 +327,8 @@ body.client #testSig, body.client #btOpen2, body.client #snapCard, body.client #
     </div>
   </footer>
 </div>
+
+<div id="scrollRail" aria-label="Scroll the page"><button type="button" id="srUp" aria-label="Scroll up">&#9650;</button><div id="srTrack"><i id="srThumb"></i></div><button type="button" id="srDn" aria-label="Scroll down">&#9660;</button></div>
 
 <div class="modal" id="mBt" hidden role="dialog" aria-modal="true" aria-label="Backtest details">
   <div class="sheet">
@@ -2510,6 +2520,21 @@ if (typeof module !== 'undefined') module.exports = Engine;
     put('<div class="' + cls + '" style="margin:0 0 4px">' + top + '</div>', '<details><summary class="lbl" style="cursor:pointer">Upcoming USD news (Forex Factory)</summary><div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:12px"><tr><th>Time (' + TZ + ')</th><th>Impact</th><th>Event</th><th>Forecast</th><th>Previous</th></tr>' + rows + '</table></div></details>');
   }
   smcBuildUi();
+
+  /* ---------- side scroll rail: moves the page up and down without touching the chart ---------- */
+  (function () {
+    const rail = $('#scrollRail'), track = $('#srTrack'), thumb = $('#srThumb'); if (!rail) return;
+    const se = () => document.scrollingElement || document.documentElement, range = () => Math.max(1, se().scrollHeight - window.innerHeight);
+    function place() { const th = track.clientHeight - thumb.offsetHeight; thumb.style.top = Math.max(0, Math.min(th, th * (se().scrollTop / range()))) + 'px'; }
+    function toY(clientY) { const r = track.getBoundingClientRect(), th = Math.max(1, r.height - thumb.offsetHeight), f = Math.max(0, Math.min(1, (clientY - r.top - thumb.offsetHeight / 2) / th)); se().scrollTop = f * range(); place(); }
+    let dragging = false;
+    track.addEventListener('pointerdown', e => { dragging = true; try { track.setPointerCapture(e.pointerId); } catch (x) {} toY(e.clientY); e.preventDefault(); });
+    track.addEventListener('pointermove', e => { if (dragging) { toY(e.clientY); e.preventDefault(); } });
+    ['pointerup', 'pointercancel'].forEach(n => track.addEventListener(n, () => { dragging = false; }));
+    const hold = (btn, dir) => { let t = null; const stop = () => { clearInterval(t); t = null; }; btn.addEventListener('pointerdown', e => { e.preventDefault(); se().scrollTop += dir * 40; t = setInterval(() => { se().scrollTop += dir * 22; place(); }, 30); }); ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => btn.addEventListener(n, stop)); };
+    hold($('#srUp'), -1); hold($('#srDn'), 1);
+    window.addEventListener('scroll', place, { passive: true }); window.addEventListener('resize', place); setInterval(place, 1000); place();
+  })();
   setTimeout(newsLoad, 1500); setInterval(newsLoad, 5 * 60e3); setInterval(newsRender, 1000);
   const sbErr = j => (j && (j.msg || j.error_description || j.message || j.error)) || 'Something went wrong. Try again.';
   async function loadMe() {

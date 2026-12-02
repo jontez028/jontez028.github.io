@@ -959,7 +959,7 @@ const makeEngine = function () {
      Stand-ins (the spec asks which indicators you use): green MA = 20 SMA, blue MA = 50 EMA, POC = most-traded $1 price band of the last 24h by time at price.
      Point values in the spec (20 stretch, 5-7 stops, ...) are scaled by ATR(14)/5 because the spec day had a 5m ATR of about 5. */
   P.spec = 1; P.entryTf = 5;
-  P.sp = { stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0 };
+  P.sp = { stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1.25 };
   const SESS = h => h < 7 ? 'Tokyo' : h < 13 ? 'London' : 'New York';
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
   function specLevels(tf, i) {
@@ -1022,7 +1022,7 @@ const makeEngine = function () {
     opt = opt || {}; const a = cx.a; let risk = Math.abs(entry - sl);
     if (!(risk > 0)) return null;
     risk = Math.max(risk, P.minRisk, 0.45 * a); if (risk > 2 * Math.max(10 * cx.sc, 2 * a)) return null; // stop wider than ~10 points: stand aside
-    const q = tf.bars[i], nyHot = P.sp.nyCut && SESS(new Date(q.t * 1000).getUTCHours()) === 'New York', widen = nyHot ? 1.2 : 1;
+    const q = tf.bars[i], nyHot = P.sp.nyCut && SESS(new Date(q.t * 1000).getUTCHours()) === 'New York', widen = (nyHot ? 1.2 : 1) * (P.sp.stopMul || 1);
     risk *= widen; sl = entry - side * risk;
     const cand = specTargets(tf, i, side, entry, cx, P.sp.t1R * risk);
     if (cand.length < 3) return null;
@@ -1227,7 +1227,7 @@ const makeEngine = function () {
       const tr = simulate(tf, i, sig);
       if (!tr) { i++; continue; }
       if (P.spec && P.sp.loseStop) { const dk = Math.floor(tf.bars[i].t / 86400); if (lossDay[dk] >= P.sp.loseStop) { i++; continue; } }
-      out.push(tr); if (P.spec) { const dk = Math.floor(tr.sigT / 86400); lossDay[dk] = tr.R < 0 ? (lossDay[dk] || 0) + 1 : 0; } i = tr.exitIdx + 1;
+      out.push(tr); if (P.spec) { const dk = Math.floor(tr.sigT / 86400); lossDay[dk] = tr.R < 0 ? (lossDay[dk] || 0) + 1 : 0; } i = P.spec && tr.exitK !== 'TIME' ? tr.exitIdx : tr.exitIdx + 1; // after a stop or target exit, scan the very same candle again so a fresh setup is seen at once
     }
     return out;
   }
@@ -1786,7 +1786,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
       if (m > 240) return;
       const tf = EN.S.tfs[m], i = tf.bars.length - 1, bar = tf.bars[i];
       if (i < 60 || now - bar.t < (m <= 5 ? 0.6 : m <= 30 ? 0.75 : 0.85) * m * 60) return;   // wait until most of the candle has formed: early reads on a thin candle are mostly false
-      if (E.openAt(m, E.S.cursor)) return;                         // a confirmed trade is already running here
+      { const op = E.openAt(m, E.S.cursor); if (op && !liveStatus(op, E.S.cursor).stopped) return; }   // a confirmed trade is still running here (once it is stopped out, keep scanning at once)
       const sig = EN.evalSignal(tf, i, base.length - 1); if (!sig) return;
       const old = st.early[m], same = old && old.barT === bar.t && old.sig.side === sig.side;
       next[m] = same ? old : { sig: sig, barT: bar.t, at: Date.now() };
@@ -1828,7 +1828,8 @@ if (typeof module !== 'undefined') module.exports = Engine;
       const jj = E.lastDone(tf, cur); let k = Math.min(tf.bars.length - 1, jj + 1); while (k > 0 && tf.bars[k].t > f.t) k--;
       return { test: true, side: f.side, entry: f.entry, sl: f.sl, tp: f.tp, risk: f.risk, score: 99, reasons: ['Test signal'], trigger: 'TEST SIGNAL (not a real trade)', sigIdx: k, sigEnd: 0, sigT: f.t, ev: [], costR: 0, exitEnd: Infinity };
     }
-    const real = isClosed() ? null : E.openAt(m, cur); if (real) return real;
+    const real = isClosed() ? null : E.openAt(m, cur);
+    if (real && !(st.early[m] && liveStatus(real, cur).stopped)) return real;   // a stopped trade steps aside for a fresh idea
     const e = !isClosed() && st.early[m];
     if (e) {
       const tf = E.S.tfs[m]; if (!tf) return null; const sg = e.sig;

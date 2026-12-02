@@ -536,7 +536,7 @@ const makeEngine = function () {
      Stand-ins (the spec asks which indicators you use): green MA = 20 SMA, blue MA = 50 EMA, POC = most-traded $1 price band of the last 24h by time at price.
      Point values in the spec (20 stretch, 5-7 stops, ...) are scaled by ATR(14)/5 because the spec day had a 5m ATR of about 5. */
   P.spec = 1; P.entryTf = 5;
-  P.sp = { stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0 };
+  P.sp = { stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1.25 };
   const SESS = h => h < 7 ? 'Tokyo' : h < 13 ? 'London' : 'New York';
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
   function specLevels(tf, i) {
@@ -599,7 +599,7 @@ const makeEngine = function () {
     opt = opt || {}; const a = cx.a; let risk = Math.abs(entry - sl);
     if (!(risk > 0)) return null;
     risk = Math.max(risk, P.minRisk, 0.45 * a); if (risk > 2 * Math.max(10 * cx.sc, 2 * a)) return null; // stop wider than ~10 points: stand aside
-    const q = tf.bars[i], nyHot = P.sp.nyCut && SESS(new Date(q.t * 1000).getUTCHours()) === 'New York', widen = nyHot ? 1.2 : 1;
+    const q = tf.bars[i], nyHot = P.sp.nyCut && SESS(new Date(q.t * 1000).getUTCHours()) === 'New York', widen = (nyHot ? 1.2 : 1) * (P.sp.stopMul || 1);
     risk *= widen; sl = entry - side * risk;
     const cand = specTargets(tf, i, side, entry, cx, P.sp.t1R * risk);
     if (cand.length < 3) return null;
@@ -804,7 +804,7 @@ const makeEngine = function () {
       const tr = simulate(tf, i, sig);
       if (!tr) { i++; continue; }
       if (P.spec && P.sp.loseStop) { const dk = Math.floor(tf.bars[i].t / 86400); if (lossDay[dk] >= P.sp.loseStop) { i++; continue; } }
-      out.push(tr); if (P.spec) { const dk = Math.floor(tr.sigT / 86400); lossDay[dk] = tr.R < 0 ? (lossDay[dk] || 0) + 1 : 0; } i = tr.exitIdx + 1;
+      out.push(tr); if (P.spec) { const dk = Math.floor(tr.sigT / 86400); lossDay[dk] = tr.R < 0 ? (lossDay[dk] || 0) + 1 : 0; } i = P.spec && tr.exitK !== 'TIME' ? tr.exitIdx : tr.exitIdx + 1; // after a stop or target exit, scan the very same candle again so a fresh setup is seen at once
     }
     return out;
   }

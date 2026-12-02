@@ -78,6 +78,14 @@ button:focus-visible, input:focus-visible, label:focus-within { outline: 2px sol
 .seg button { background: transparent; color: var(--mute); border: 0; border-right: 1px solid var(--line); padding: 5px 9px; font: 500 12px var(--f-mono); cursor: pointer; }
 .seg button:last-child { border-right: 0; }
 .seg button:hover { color: var(--fg); }
+.smcdd { position: relative; margin-left: 8px; }
+.smcdd summary { list-style: none; cursor: pointer; border: 1px solid var(--line, #263042); border-radius: 6px; padding: 6px 10px; font: 600 12px "IBM Plex Mono", monospace; color: var(--gold); background: var(--panel2, #141a24); white-space: nowrap; user-select: none; }
+.smcdd summary::-webkit-details-marker { display: none; }
+.smcmenu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; min-width: 200px; padding: 8px 10px; background: var(--panel, #0f141c); border: 1px solid var(--line, #263042); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.smcmenu label { display: flex; align-items: center; gap: 8px; padding: 6px 2px; font: 500 12px "IBM Plex Mono", monospace; color: var(--text, #d7dde8); cursor: pointer; }
+.smcmenu label.master { border-bottom: 1px solid var(--line, #263042); margin-bottom: 4px; padding-bottom: 8px; font-weight: 700; color: var(--gold); }
+.smcmenu input { width: 16px; height: 16px; accent-color: #d9a93f; }
+@media (max-width: 960px) { .smcdd { position: static; margin-left: 0; } .smcmenu { position: fixed; left: 12px; right: 12px; top: 96px; max-height: 70vh; overflow-y: auto; } }
 .seg button[aria-pressed="true"] { background: var(--panel2); color: var(--gold); }
 .livetag { flex: none; font: 600 10px/1 var(--f-body); letter-spacing: .1em; text-transform: uppercase; padding: 6px 8px; border: 1px solid var(--line); border-radius: 3px; color: var(--mute); }
 .livetag.on { color: var(--up); border-color: var(--up); }
@@ -251,7 +259,6 @@ body.client #testSig, body.client #btOpen2, body.client #snapCard, body.client #
   <main class="main">
     <section class="card chartcard">
       <div id="newsBar" style="margin:0 0 8px"></div>
-      <div class="seg" id="smcSeg" role="group" aria-label="Smart money drawings" style="margin:0 0 8px;flex-wrap:wrap;height:auto"></div>
       <div class="tools">
         <div class="seg" id="tfSeg" role="group" aria-label="Timeframe"></div>
         <span id="live" class="livetag">Connecting</span>
@@ -262,6 +269,7 @@ body.client #testSig, body.client #btOpen2, body.client #snapCard, body.client #
           <button type="button" id="bEma" aria-pressed="false">EMA</button>
           <button type="button" id="bTheme">Dark chart</button>
         </div>
+        <details id="smcDd" class="smcdd"><summary title="Choose which smart money drawings show on the chart">SMC drawings &#9662;</summary><div id="smcMenu" class="smcmenu"></div></details>
       </div>
       <div class="chartwrap">
         <iframe id="tvf" title="TradingView XAUUSD chart" hidden style="position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff" allow="fullscreen"></iframe>
@@ -2049,10 +2057,11 @@ if (typeof module !== 'undefined') module.exports = Engine;
     } catch (e) { return ''; }
   }
   function smcBuildUi() {
-    const el = $('#smcSeg'); if (!el) return;
-    const items = [['on', 'SMC'], ['swing', 'BOS/CHoCH'], ['internal', 'Internal'], ['ob', 'Order blocks'], ['eq', 'EQH/EQL'], ['hl', 'Strong/Weak'], ['fvg', 'FVG'], ['zones', 'Prem/Disc']];
-    el.innerHTML = items.map(a => '<button type="button" data-k="' + a[0] + '" aria-pressed="' + (a[0] === 'on' ? SMC.on : SMC.k[a[0]]) + '">' + a[1] + '</button>').join('');
-    el.onclick = ev => { const b = ev.target.closest('button'); if (!b) return; const k = b.dataset.k; if (k === 'on') SMC.on = !SMC.on; else SMC.k[k] = !SMC.k[k]; b.setAttribute('aria-pressed', String(k === 'on' ? SMC.on : SMC.k[k])); smcSave(); drawChart(); renderSignal(); };
+    const el = $('#smcMenu'); if (!el) return;
+    const items = [['on', 'Show SMC drawings'], ['swing', 'BOS / CHoCH (swing)'], ['internal', 'Internal structure'], ['ob', 'Order blocks'], ['eq', 'Equal highs / lows'], ['hl', 'Strong / weak high and low'], ['fvg', 'Fair value gaps'], ['zones', 'Premium / discount zones']];
+    el.innerHTML = items.map(a => '<label' + (a[0] === 'on' ? ' class="master"' : '') + '><input type="checkbox" data-k="' + a[0] + '"' + ((a[0] === 'on' ? SMC.on : SMC.k[a[0]]) ? ' checked' : '') + '>' + a[1] + '</label>').join('');
+    el.onchange = ev => { const b = ev.target; if (!b.dataset || !b.dataset.k) return; const k = b.dataset.k; if (k === 'on') SMC.on = b.checked; else SMC.k[k] = b.checked; smcSave(); drawChart(); renderSignal(); };
+    document.addEventListener('click', ev => { const d = $('#smcDd'); if (d && d.open && !d.contains(ev.target)) d.open = false; });
   }
   function drawChart() {
     if (st.tv) return;

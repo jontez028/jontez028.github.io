@@ -334,7 +334,8 @@ const makeEngine = function () {
     { id: 's4', n: 'Failed-breakdown reclaim', g: 'S', maxBars: 36 },
     { id: 's5', n: 'Range-edge fade', g: 'S', maxBars: 36 },
     { id: 's6', n: 'SMC order-block retest', g: 'S', maxBars: 36 },
-    { id: 's7', n: 'Sweep reversal (experimental)', g: 'S', maxBars: 36 }
+    { id: 's7', n: 'Sweep reversal (experimental)', g: 'S', maxBars: 36 },
+    { id: 's8', n: 'POC pullback continuation', g: 'S', maxBars: 36 }
   ];
   const SID = {}; STRATS.forEach(s => { SID[s.id] = s; });
   const hourOf = t => { const d = new Date(t * 1000); return d.getUTCHours() + d.getUTCMinutes() / 60; };
@@ -765,7 +766,35 @@ const makeEngine = function () {
     s.tpNames = ['3R', '4R', '5R']; s.invalid = side === -1 ? q.h + 0.3 : q.l - 0.3; s.blockers = []; s.status = 'triggered'; s.experimental = true;
     return s;
   };
-  const SPEC_IDS = ['s1', 's2', 's3', 's4', 's5', 's6', 's7'];
+  // Volume-profile helper: time-at-price profile of the last N candles in $1 bands (the feed carries no traded volume, so time at price stands in for it).
+  // Returns the point of control (the busiest band) and the value area (the bands holding 70% of the activity).
+  function specProfile(b, i, N) {
+    const cnt = {}; let tot = 0; const k0 = Math.max(0, i - N);
+    for (let k = k0; k < i; k++) { const lo = Math.floor(b[k].l), hi = Math.ceil(b[k].h), w = 1 / Math.max(1, hi - lo + 1); for (let p = lo; p <= hi; p++) { cnt[p] = (cnt[p] || 0) + w; tot += w; } }
+    let poc = null, bc = 0; for (const p in cnt) { const v = cnt[p] + 0.5 * ((cnt[+p - 1] || 0) + (cnt[+p + 1] || 0)); if (v > bc) { bc = v; poc = +p; } }
+    if (poc === null) return null;
+    let lo = poc, hi = poc, acc = cnt[poc] || 0; while (acc < 0.7 * tot && (lo > k0 - 1000)) { const dn = cnt[lo - 1] || 0, up = cnt[hi + 1] || 0; if (dn === 0 && up === 0) break; if (up >= dn) { hi++; acc += up; } else { lo--; acc += dn; } }
+    return { poc: poc, val: lo, vah: hi + 1 };
+  }
+  // s8: POC pullback continuation. Price accepted above (or below) the last 6 hours' value area, then pulls back into the value area edge / point of control
+  // and a rejection candle forms in the trend direction. Enter on that candle's close, stop beyond the point of control.
+  SPEC_FN.s8 = function (tf, i, cur) {
+    const b = tf.bars, q = b[i], p = b[i - 1], cx = specCtx(tf, i), a = cx.a; if (i < 80) return null;
+    const pr = specProfile(b, i, 72); if (!pr || pr.vah - pr.val < 1.5 * a) return null;
+    for (const side of [1, -1]) {
+      if (side === 1 ? !(q.c > q.o && q.c > cx.bl && cx.state !== 'down') : !(q.c < q.o && q.c < cx.bl && cx.state !== 'up')) continue;
+      let away = false; for (let k = i - 24; k < i - 2; k++) if (side === 1 ? b[k].c > pr.vah + 0.3 * a : b[k].c < pr.val - 0.3 * a) { away = true; break; } if (!away) continue;
+      const edge = side === 1 ? pr.vah : pr.val, base = pr.poc;
+      const touch = side === 1 ? q.l <= edge + 0.2 * a && q.l >= base - 0.6 * a : q.h >= edge - 0.2 * a && q.h <= base + 0.6 * a; if (!touch) continue;
+      if (side === 1 ? !(wickDn(q) >= 0.3 || bullEng(q, p)) : !(wickUp(q) >= 0.3 || bearEng(q, p))) continue;
+      const sl = side === 1 ? Math.min(q.l, base) - 0.5 * cx.sc : Math.max(q.h, base) + 0.5 * cx.sc;
+      const s = specMk('s8', 8, 'POC pullback ' + (side === 1 ? 'long' : 'short'), tf, i, side, q.c, sl, cx, cx.state !== 'balance', 'pullback into the value area edge and point of control, ' + (side === 1 ? 'bullish' : 'bearish') + ' rejection',
+        ['Price accepted ' + (side === 1 ? 'above' : 'below') + ' the 6 hour value area (' + pr.val + ' to ' + pr.vah + ')', 'Pulled back to the point of control ' + pr.poc + ' and rejected'], { invalid: base - side * 0.5 * a });
+      if (!s) continue; s.blockers = s.blockers.filter(x => !/volume POC/.test(x)); return s;
+    }
+    return null;
+  };
+  const SPEC_IDS = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8'];
   function evalSpec(tf, i, cur) {
     if (tf.m !== P.entryTf || i < 60) return null;
     const h = hourOf(tf.bars[i].t + 300); if (h < P.sp.hours[0] || h >= P.sp.hours[1]) return null;

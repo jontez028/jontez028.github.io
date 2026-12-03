@@ -333,7 +333,8 @@ const makeEngine = function () {
     { id: 's3', n: 'MA rejection', g: 'S', maxBars: 36 },
     { id: 's4', n: 'Failed-breakdown reclaim', g: 'S', maxBars: 36 },
     { id: 's5', n: 'Range-edge fade', g: 'S', maxBars: 36 },
-    { id: 's6', n: 'SMC order-block retest', g: 'S', maxBars: 36 }
+    { id: 's6', n: 'SMC order-block retest', g: 'S', maxBars: 36 },
+    { id: 's7', n: 'Sweep reversal (experimental)', g: 'S', maxBars: 36 }
   ];
   const SID = {}; STRATS.forEach(s => { SID[s.id] = s; });
   const hourOf = t => { const d = new Date(t * 1000); return d.getUTCHours() + d.getUTCMinutes() / 60; };
@@ -743,7 +744,28 @@ const makeEngine = function () {
     }
     return null;
   };
-  const SPEC_IDS = ['s1', 's2', 's3', 's4', 's5', 's6'];
+  // s7 EXPERIMENTAL, admin only: sweep of the Asian-session high/low (or the last 20 candles) in 07-13 UTC, rejection candle, stop just past the wick, target 3R. 87-day test: +3.4R / 38 trades, first half negative. Not enabled for clients or alerts.
+  SPEC_FN.s7 = function (tf, i, cur) {
+    const b = tf.bars, q = b[i], rng = q.h - q.l; if (i < 60 || rng < 1) return null;
+    const hr = new Date(q.t * 1000).getUTCHours(); if (hr < 7 || hr > 13) return null;
+    const day0 = Math.floor(q.t / 86400) * 86400; let hi = -Infinity, lo = Infinity;
+    for (let k = i - 1; k >= Math.max(0, i - 200); k--) { if (b[k].t < day0) break; if (new Date(b[k].t * 1000).getUTCHours() < 7) { if (b[k].h > hi) hi = b[k].h; if (b[k].l < lo) lo = b[k].l; } }
+    if (hi === -Infinity) return null;
+    const ah = hi, al = lo; for (let k = i - 20; k < i; k++) { if (b[k].h > hi) hi = b[k].h; if (b[k].l < lo) lo = b[k].l; }
+    const cx = specCtx(tf, i), a = cx.a; if (rng < 0.8 * a) return null;
+    let side = 0;
+    if (q.h > hi && q.c < hi && q.c < q.o && (q.h - Math.max(q.o, q.c)) / rng >= 0.5) side = -1;
+    else if (q.l < lo && q.c > lo && q.c > q.o && (Math.min(q.o, q.c) - q.l) / rng >= 0.5) side = 1;
+    if (!side) return null;
+    const sl = side === -1 ? q.h + 0.3 : q.l - 0.3, risk = Math.abs(q.c - sl); if (risk < 1.5 || risk > 10) return null;
+    const lvl = side === -1 ? (q.h > ah ? 'Asian high ' + ah.toFixed(2) : 'recent high ' + hi.toFixed(2)) : (q.l < al ? 'Asian low ' + al.toFixed(2) : 'recent low ' + lo.toFixed(2));
+    const s = mk('s7', tf, i, side, q.c, sl, [3 * risk, 4 * risk, 5 * risk], ['Swept the ' + lvl + ' and closed back inside with a long wick', 'EXPERIMENTAL: sniper reversal, tight stop past the wick, 3R target'], 'Sweep reversal (experimental)'); if (!s) return null;
+    s.setupNo = 7; s.setupName = 'Sweep reversal (experimental)'; s.state = cx.state === 'down' ? 'Trend down' : cx.state === 'up' ? 'Trend up' : 'Balance';
+    s.pattern = 'rejection wick after a sweep of the ' + lvl; s.zone = { lo: Math.min(q.l, q.c), hi: Math.max(q.h, q.c) }; s.sizeMul = 0.5;
+    s.tpNames = ['3R', '4R', '5R']; s.invalid = side === -1 ? q.h + 0.3 : q.l - 0.3; s.blockers = []; s.status = 'triggered'; s.experimental = true;
+    return s;
+  };
+  const SPEC_IDS = ['s1', 's2', 's3', 's4', 's5', 's6', 's7'];
   function evalSpec(tf, i, cur) {
     if (tf.m !== P.entryTf || i < 60) return null;
     const h = hourOf(tf.bars[i].t + 300); if (h < P.sp.hours[0] || h >= P.sp.hours[1]) return null;

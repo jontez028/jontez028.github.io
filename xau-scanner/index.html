@@ -1217,7 +1217,7 @@ const makeEngine = function () {
     for (const id of on) {
       const s = SPEC_FN[id](tf, i, cur); if (!s) continue;
       if (s.blockers.length) { if (!P.sp.keepBlocked) continue; }
-      specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue; s.style = (s.conf >= 4 && s.state !== 'Balance' && s.setupNo <= 3 && Math.abs(s.tp[2] - s.entry) / s.risk >= 3) ? 'SWING' : 'SCALP';
+      specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue; { const bi = biasAt(cur, 5).bias; s.mtfBias = bi; if (P.sp.mtf !== null && P.sp.mtf !== undefined && s.side * bi < P.sp.mtf) continue; } // all-timeframe trend gate: no buys in a bearish market, no sells in a bullish one s.style = (s.conf >= 4 && s.state !== 'Balance' && s.setupNo <= 3 && Math.abs(s.tp[2] - s.entry) / s.risk >= 3) ? 'SWING' : 'SCALP';
       if (!best || s.conf > best.conf) best = s; // setup 1 is checked first, so it wins ties
     }
     return best;

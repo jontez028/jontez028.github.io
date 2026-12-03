@@ -537,7 +537,7 @@ const makeEngine = function () {
      Stand-ins (the spec asks which indicators you use): green MA = 20 SMA, blue MA = 50 EMA, POC = most-traded $1 price band of the last 24h by time at price.
      Point values in the spec (20 stretch, 5-7 stops, ...) are scaled by ATR(14)/5 because the spec day had a 5m ATR of about 5. */
   P.spec = 1; P.entryTf = 5;
-  P.sp = { stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1 };
+  P.sp = { stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0 };
   const SESS = h => h < 7 ? 'Tokyo' : h < 13 ? 'London' : 'New York';
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
   function specLevels(tf, i) {
@@ -774,7 +774,7 @@ const makeEngine = function () {
     for (const id of on) {
       const s = SPEC_FN[id](tf, i, cur); if (!s) continue;
       if (s.blockers.length) { if (!P.sp.keepBlocked) continue; }
-      specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue; { const bi = biasAt(cur, 5).bias; s.mtfBias = bi; if (P.sp.mtf !== null && P.sp.mtf !== undefined && s.side * bi < P.sp.mtf) continue; } // all-timeframe trend gate: no buys in a bearish market, no sells in a bullish one s.style = (s.conf >= 4 && s.state !== 'Balance' && s.setupNo <= 3 && Math.abs(s.tp[2] - s.entry) / s.risk >= 3) ? 'SWING' : 'SCALP';
+      specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue; { const bi = biasAt(cur, 5).bias; s.mtfBias = bi; if (id !== 's7' && P.sp.mtf !== null && P.sp.mtf !== undefined && s.side * bi < P.sp.mtf) continue; if (s.reasons && id !== 's7') s.reasons = s.reasons.concat(['All-timeframe trend is ' + (bi >= 25 ? 'bullish' : bi <= -25 ? 'bearish' : 'mixed') + ' (' + (bi > 0 ? '+' : '') + bi.toFixed(0) + '), the 5m entry does not fight it']); } // all-timeframe trend gate: no buys in a bearish market, no sells in a bullish one s.style = (s.conf >= 4 && s.state !== 'Balance' && s.setupNo <= 3 && Math.abs(s.tp[2] - s.entry) / s.risk >= 3) ? 'SWING' : 'SCALP';
       if (!best || s.conf > best.conf) best = s; // setup 1 is checked first, so it wins ties
     }
     return best;

@@ -2535,7 +2535,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
   const SB_URL = 'https://efqdsesxxrxretvadcoq.supabase.co', SB_KEY = 'sb_publishable_vv31qwydS3GZ2FGGJyUGMA_3de6Jb6E';
   const PAY_INFO = ''; // Fill in how people pay you, for example: Send the amount by M-Pesa to 07xx xxx xxx, then press the button below.
   const AUTH = { on: !(window.claude && window.claude.use), sess: null, me: null, ok: false, started: false, mode: 'in' };
-  if (AUTH.on) { let rr = ''; try { rr = localStorage.getItem('xau.role') || ''; } catch (e) {} if (rr !== 'admin') document.body.classList.add('client'); else if (E.P.enabled.indexOf('s7') < 0) E.P.enabled.push('s7'); } // until the account is known, show the client view; the admin gets the full view once signed in
+  if (AUTH.on) { let rr = ''; try { rr = localStorage.getItem('xau.role') || ''; } catch (e) {} if (rr !== 'admin') document.body.classList.add('client'); } // until the account is known, show the client view; the admin gets the full view once signed in
   const SKEY = 'xau.sb';
   const dshort = v => v ? new Date(v).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
   function sbSet(j) {
@@ -2684,7 +2684,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
   function leftText(ms) { const h = Math.floor(ms / 3600000); return h >= 48 ? Math.floor(h / 24) + 'd ' + (h % 24) + 'h' : h >= 1 ? h + 'h ' + Math.floor(ms % 3600000 / 60000) + 'm' : Math.max(1, Math.floor(ms / 60000)) + 'm'; }
   function planChip() {
     const c = $('#planChip'), m = AUTH.me; if (!AUTH.on || !m) { c.hidden = true; return; }
-    document.body.classList.toggle('client', m.role !== 'admin'); if (m.role === 'admin') { if (E.P.enabled.indexOf('s7') < 0) E.P.enabled.push('s7'); } else E.P.enabled = E.P.enabled.filter(x => x !== 's7'); try { localStorage.setItem('xau.role', m.role); } catch (e) {} c.hidden = false; $('#acctOpen').hidden = false; $('#signOut').hidden = false; if (window.paRefresh) { $('#phoneAlerts').hidden = false; window.paRefresh(); } $('#adminOpen').hidden = m.role !== 'admin';
+    document.body.classList.toggle('client', m.role !== 'admin'); E.P.enabled = E.P.enabled.filter(x => x !== 's7'); // s7 (sweep reversal) was 0 for 5 live, so it is off for everyone try { localStorage.setItem('xau.role', m.role); } catch (e) {} c.hidden = false; $('#acctOpen').hidden = false; $('#signOut').hidden = false; if (window.paRefresh) { $('#phoneAlerts').hidden = false; window.paRefresh(); } $('#adminOpen').hidden = m.role !== 'admin';
     if (m.role === 'admin') { c.textContent = 'Admin'; c.className = 'chip ok'; }
     else if (m.status === 'trial') { const ms = Date.parse(m.trial_ends_at) - Date.now(); c.textContent = 'Trial ' + leftText(ms) + ' left'; c.className = 'chip ' + (ms < 6 * 3600000 ? 'bad' : 'warn'); }
     else if (m.status === 'active') { c.textContent = m.paid_until ? 'Active until ' + dshort(m.paid_until) : 'Active'; c.className = 'chip ok'; }

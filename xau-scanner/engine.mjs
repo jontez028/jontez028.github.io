@@ -658,13 +658,14 @@ const makeEngine = function () {
       return specMk('s2', 2, 'Compression breakdown ' + (side === -1 ? 'short' : 'long'), tf, i, side, q.c, sl, cx, true, 'closed ' + (side === -1 ? 'below' : 'above') + ' a level tested ' + touches.length + ' times', ['Level ' + L.toFixed(2) + ' tested ' + touches.length + ' times with ' + (side === -1 ? 'lower highs' : 'higher lows'), '5m close ' + (side === -1 ? 'below' : 'above') + ' it'], { invalid: L + (side === -1 ? 1 : -1) * 0.2 * a });
     },
     s3(tf, i, cur) { // MA rejection (trend side, or balance under a falling blue MA)
-      const cx = specCtx(tf, i), b = tf.bars, q = b[i], p = b[i - 1], a = cx.a; let side = 0;
+      const K = P.sp.s3 || {}, cx = specCtx(tf, i), b = tf.bars, q = b[i], p = b[i - 1], a = cx.a; let side = 0;
+      if (K.noBal && cx.state === 'balance') return null;
       if (cx.state === 'down' || (cx.state === 'balance' && cx.bs < 0 && q.c < cx.bl)) side = -1; else if (cx.state === 'up' || (cx.state === 'balance' && cx.bs > 0 && q.c > cx.bl)) side = 1; if (!side) return null;
       const ma = side === -1 ? Math.max(cx.g, cx.bl) : Math.min(cx.g, cx.bl), near = side === -1 ? Math.min(cx.g, cx.bl) : Math.max(cx.g, cx.bl), overlap = Math.abs(cx.g - cx.bl) <= 0.8 * a;
       const reach = side === -1 ? q.h >= near - 0.3 * a && q.h <= ma + 1 * a : q.l <= near + 0.3 * a && q.l >= ma - 1 * a; if (!reach) return null;
-      if (side === -1 ? !(q.c < q.o && q.c < near && (wickUp(q) >= 0.4 || bearEng(q, p))) : !(q.c > q.o && q.c > near && (wickDn(q) >= 0.4 || bullEng(q, p)))) return null;
+      if (side === -1 ? !(q.c < q.o && q.c < near && (wickUp(q) >= (K.wick || 0.4) || bearEng(q, p))) : !(q.c > q.o && q.c > near && (wickDn(q) >= (K.wick || 0.4) || bullEng(q, p)))) return null;
       let bounce = false; for (let k = i - 8; k < i; k++) if (side === -1 ? b[k].c < near - 0.8 * a : b[k].c > near + 0.8 * a) bounce = true; if (!bounce) return null; // a real bounce up into the MA first
-      const sl = side === -1 ? Math.max(q.h, ma) + 4.5 * cx.sc * 0.5 : Math.min(q.l, ma) - 4.5 * cx.sc * 0.5;
+      const slk = (K.slK || 2.25) * cx.sc, sl = side === -1 ? Math.max(q.h, ma) + slk : Math.min(q.l, ma) - slk;
       return specMk('s3', 3, 'MA rejection ' + (side === -1 ? 'short' : 'long'), tf, i, side, q.c, sl, cx, cx.state !== 'balance', 'rejection at the ' + (overlap ? 'green/blue MA overlap' : 'moving average'), ['Bounce into the moving average (' + near.toFixed(2) + ') rejected'], { invalid: ma + side * -0.3 * a });
     },
     s4(tf, i, cur) { // failed breakdown reclaim (long) and its mirror

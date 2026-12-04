@@ -406,6 +406,12 @@ body.client #testSig, body.client #btOpen2, body.client #snapCard, body.client #
   <div class="sheet">
     <div class="mh"><span class="lbl">Admin</span><span><button class="btn tiny" id="aRefresh" type="button" style="margin-right:8px">Refresh</button><button class="btn" data-close type="button">Close</button></span></div>
     <div style="padding:12px 14px">
+      <div id="stratBox" style="margin-bottom:18px">
+        <div class="lbl" style="margin-bottom:6px">Strategies in use</div>
+        <div class="tblwrap"><table class="t" id="stTable" style="min-width:760px"></table></div>
+        <div style="margin-top:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn" id="stApply" type="button">Remove ticked strategies</button><span class="assump" id="stMsg" style="margin:0"></span></div>
+        <p class="assump">Performance is each strategy on its own over the candles loaded on this page (about 7 weeks of 5m), costs included, using the same all-timeframe trend rule as live signals. Small samples: a few weeks of trades is not proof either way. A removed strategy stops appearing on the page, in phone alerts and for members. You can restore it here.</p>
+      </div>
       <div class="stats" id="aStats"></div>
       <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><input id="aFind" placeholder="Search email, name or phone" style="flex:1;max-width:320px;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:7px 10px;font:500 12px var(--f-mono)"><span class="lbl" id="aMsg" style="text-transform:none;letter-spacing:0;font-size:12px"></span></div>
       <div class="tblwrap"><table class="t" id="aTable" style="min-width:760px"></table></div>
@@ -1413,6 +1419,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
   function afterLoad() {
     if (E.S.list.indexOf(st.tf) < 0 || st.tf > 240) st.tf = E.S.list.indexOf(15) >= 0 ? 15 : E.S.list[0];
     buildTfButtons(); st.seen = null; renderAll();
+    if (!st.cfgAt || Date.now() - st.cfgAt > 60000) { st.cfgAt = Date.now(); setTimeout(() => { try { loadCfg(); } catch (e) {} }, 0); }
   }
   function buildTfButtons() {
     const seg = $('#tfSeg'); seg.innerHTML = '';
@@ -2843,7 +2850,55 @@ if (typeof module !== 'undefined') module.exports = Engine;
   $('#acctOpen').onclick = openAcct; $('#tabJ').onclick = () => tabs('J'); $('#tabH').onclick = () => tabs('H'); $('#hTf').onchange = hRender;
   $('#jUse').onclick = jUseSignal; $('#jAdd').onclick = jAddRow;
   $('#jTable').addEventListener('click', async e => { const b = e.target.closest('[data-del]'); if (!b) return; if (!confirm('Delete this trade?')) return; await sbFetch('/rest/v1/journal?id=eq.' + b.dataset.del, { method: 'DELETE' }); jLoad(); });
-  $('#adminOpen').onclick = () => { $('#mAdmin').hidden = false; aLoad(); }; $('#aRefresh').onclick = aLoad; $('#aFind').oninput = aRender;
+  /* strategy list: which setups are in use, how each has performed, and a tick box to remove it (saved for everyone, alerts included) */
+  const ST_INFO = [['s1', 'Range-break retest'], ['s2', 'Compression breakdown'], ['s3', 'MA rejection'], ['s4', 'Failed-breakdown reclaim (half size)'], ['s5', 'Range-edge fade'], ['s6', 'SMC order-block retest']];
+  const ST_LIVE = ['s1', 's2', 's3', 's4', 's6'];
+  let stDisabled = [], stPerf = {}, stPerfFor = 0;
+  function applyDisabled(list) {
+    const next = (list || []).filter(x => ST_LIVE.indexOf(x) >= 0).sort(); if (JSON.stringify(next) === JSON.stringify(stDisabled) && E.P.enabled.length === ST_LIVE.length - next.length) return;
+    stDisabled = next; const en = ST_LIVE.filter(x => stDisabled.indexOf(x) < 0);
+    [E, EN].forEach(g => { g.P.enabled = en.slice(); g.S.bt = {}; }); st.early = {}; st.earlyKeep = {};
+    try { renderAll(); } catch (e) {} stRender();
+  }
+  async function loadCfg() { try { const r = await sbFetch('/rest/v1/scanner_config?select=disabled&id=eq.1'), j = await sbJson(r); if (r.ok && j && j[0]) applyDisabled(j[0].disabled || []); } catch (e) {} }
+  function stRender() {
+    const el = $('#stTable'); if (!el) return;
+    const fmt = x => (x > 0 ? '+' : '') + x.toFixed(1) + 'R';
+    el.innerHTML = '<thead><tr><th>Strategy</th><th>Status</th><th>Trades</th><th>Win rate</th><th>Total</th><th>Avg per trade</th><th>Last 14 days</th><th>Delete</th></tr></thead><tbody>' + ST_INFO.map(([id, name]) => {
+      const live = ST_LIVE.indexOf(id) >= 0, off = live && stDisabled.indexOf(id) >= 0, p = stPerf[id];
+      const status = !live ? 'Off (not used)' : off ? 'Removed' : 'Live';
+      const cells = p === undefined ? '<td colspan="5">calculating...</td>' : p === null ? '<td colspan="5">not available</td>' : '<td>' + p.n + '</td><td>' + (p.n ? Math.round(100 * p.w / p.n) + '%' : '-') + '</td><td class="' + (p.sum >= 0 ? 'up' : 'dn') + '">' + fmt(p.sum) + '</td><td>' + (p.n ? fmt(p.sum / p.n) : '-') + '</td><td class="' + (p.r14 >= 0 ? 'up' : 'dn') + '">' + p.n14 + ' trades ' + fmt(p.r14) + '</td>';
+      const last = !live ? '<td></td>' : off ? '<td><button class="btn tiny" data-restore="' + id + '" type="button">Restore</button></td>' : '<td><input type="checkbox" data-stdel="' + id + '" aria-label="Delete ' + esc(name) + '"></td>';
+      return '<tr' + (off || !live ? ' style="opacity:.55"' : '') + '><td>' + (id.slice(1)) + ' ' + esc(name) + '</td><td>' + status + '</td>' + cells + last + '</tr>';
+    }).join('') + '</tbody>';
+  }
+  function stPerfRun() {
+    const base = E.S.base; if (!base || base.length < 600 || stPerfFor === base.length) return; stPerfFor = base.length; const mine = stPerfFor; stPerf = {}; stRender(); let k = 0;
+    const step = () => {
+      if (mine !== stPerfFor) return; if (k >= ST_INFO.length) return; const id = ST_INFO[k++][0];
+      try {
+        const X = makeEngine(); X.P.sp = Object.assign({}, E.P.sp); X.P.enabled = [id]; X.P.mt = E.P.mt; X.init(base, E.S.baseMin, base.length - 1, 'perf', false, false, st.daily);
+        const tr = X.trades(5), cut = Date.now() / 1000 - 14 * 86400; let w = 0, sum = 0, n14 = 0, r14 = 0;
+        tr.forEach(x => { sum += x.R; if (x.R > 0) w++; if (x.sigT >= cut) { n14++; r14 += x.R; } });
+        stPerf[id] = { n: tr.length, w: w, sum: sum, n14: n14, r14: r14 };
+      } catch (e) { stPerf[id] = null; }
+      stRender(); setTimeout(step, 40);
+    };
+    setTimeout(step, 60);
+  }
+  async function stSave(list, msg) {
+    $('#stMsg').textContent = 'Saving...'; const r = await sbRpc('admin_set_disabled', { ids: list }), j = await sbJson(r);
+    if (!r.ok) { $('#stMsg').textContent = sbErr(j); return; }
+    $('#stMsg').textContent = msg; applyDisabled(j && j.disabled || list);
+  }
+  $('#stApply').onclick = () => {
+    const ticked = [...document.querySelectorAll('[data-stdel]:checked')].map(x => x.dataset.stdel); if (!ticked.length) { $('#stMsg').textContent = 'Tick the strategies you want removed first.'; return; }
+    if (!confirm('Remove ' + ticked.length + ' strateg' + (ticked.length > 1 ? 'ies' : 'y') + ' for everyone? You can restore them here.')) return;
+    stSave(stDisabled.concat(ticked), 'Removed. The scanner and the phone alerts no longer use ' + (ticked.length > 1 ? 'them' : 'it') + '.');
+  };
+  $('#stTable').addEventListener('click', e => { const b = e.target.closest('[data-restore]'); if (b) stSave(stDisabled.filter(x => x !== b.dataset.restore), 'Restored.'); });
+  setInterval(loadCfg, 300000);
+  $('#adminOpen').onclick = () => { $('#mAdmin').hidden = false; aLoad(); stRender(); loadCfg(); stPerfRun(); }; $('#aRefresh').onclick = aLoad; $('#aFind').oninput = aRender;
   $('#aTable').addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) aAct(b.dataset.a, b.dataset.id); });
   if (!AUTH.on) $('#acctOpen').hidden = false;
 

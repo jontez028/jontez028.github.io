@@ -223,7 +223,7 @@ const makeEngine = function () {
   // Only the strategies that made money in the signal history (3 Nov to 24 Nov, 79 signals): liquidity sweep +6.3R, Bollinger fade +5.6R, Fibonacci +5.2R.
   // Dropped: EMA pullback (-4.7R, 42% wins), short-term trend (-3.5R, 25% wins), RSI(2) pullback (-0.6R), breakout and opening range (scratches only).
   // To bring one back, add its id here, or set this to null to allow all 14.
-  P.enabled = ['s1', 's2', 's3', 's4', 's6'];
+  P.enabled = ['s3'];
   // Optional per-strategy minimum timeframe in minutes (strategy missing from the map is off). null = no gate.
   // Left off: after fixing a timestamp error in my tests, no strategy shows a proven edge on 15m or 1H.
   P.mt = null;
@@ -794,7 +794,7 @@ const makeEngine = function () {
     }
     return null;
   };
-  const SPEC_IDS = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8'];
+  const SPEC_IDS = ['s3']; // one strategy only: the others were removed
   function evalSpec(tf, i, cur) {
     if (tf.m !== P.entryTf || i < 60) return null;
     const h = hourOf(tf.bars[i].t + 300); if (h < P.sp.hours[0] || h >= P.sp.hours[1]) return null;

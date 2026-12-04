@@ -845,8 +845,17 @@ const makeEngine = function () {
     const costR = P.cost / risk; R -= costR;
     return { side: side, sigIdx: i, sigEnd: bars[i].end, sigT: bars[i].t, fillIdx: fi, entry: entry, sl: sig.sl, tp: sig.tp, risk: risk, score: sig.score, reasons: sig.reasons, trigger: sig.trigger, strat: sig.strat || (sig.counter ? 'rev' : sig.lt ? 'lt' : 'ema'), conf: sig.conf, style: sig.style, grade: sig.grade, setupNo: sig.setupNo, setupName: sig.setupName, state: sig.state, zone: sig.zone, pattern: sig.pattern, blockers: sig.blockers, invalid: sig.invalid, sizeMul: sig.sizeMul, tpNames: sig.tpNames, counter: !!sig.counter, lt: !!sig.lt, bias: sig.bias, R: R, costR: costR, hit: hit, ev: ev, exitIdx: exit, exitEnd: bars[exit].end, exitT: bars[exit].t, exitPx: ev[ev.length - 1].price, exitK: ev[ev.length - 1].k };
   }
+  /* Trades before the last day cannot change when new candles arrive, so they are kept between refreshes and only the recent part is recomputed.
+     (A full run over seven weeks takes about 1.5 seconds and used to freeze the page on every refresh.) */
+  const BTMEMO = {};
   function backtest(tf) {
     const out = [], bars = tf.bars, lossDay = {}; let i = 60;
+    let used = false; const key = P.spec && !(P.sp && P.sp.loseStop) && bars.length ? tf.m + '|' + S.baseMin + '|' + bars[0].t + '|' + S.warm + '|' + JSON.stringify(P) : null, memo = key && BTMEMO[key];
+    if (memo && bars.length >= memo.n && Date.now() - memo.at < 1800e3) {
+      const lim = memo.n - 300; let k = 0; while (k < memo.trades.length && memo.trades[k].exitIdx < lim) k++;
+      if (k > 0) { used = true; for (let q = 0; q < k; q++) out.push(memo.trades[q]); const lt = out[k - 1]; i = Math.max(60, P.spec && lt.exitK !== 'TIME' ? lt.exitIdx : lt.exitIdx + 1); }
+    }
+    
     while (i < bars.length - 2) {
       const cur = bars[i].end;
       if (cur < S.warm) { i++; continue; }
@@ -857,6 +866,7 @@ const makeEngine = function () {
       if (P.spec && P.sp.loseStop) { const dk = Math.floor(tf.bars[i].t / 86400); if (lossDay[dk] >= P.sp.loseStop) { i++; continue; } }
       out.push(tr); if (P.spec) { const dk = Math.floor(tr.sigT / 86400); lossDay[dk] = tr.R < 0 ? (lossDay[dk] || 0) + 1 : 0; } i = P.spec && tr.exitK !== 'TIME' ? tr.exitIdx : tr.exitIdx + 1; // after a stop or target exit, scan the very same candle again so a fresh setup is seen at once
     }
+    if (key) BTMEMO[key] = { trades: out, n: bars.length, at: used ? memo.at : Date.now() };
     return out;
   }
   function trades(m) { return S.bt[m] || (S.bt[m] = backtest(S.tfs[m])); }

@@ -1368,8 +1368,11 @@ const makeEngine = function () {
       if (e.k === 'TP2') { hit[1] = true; stop = t.tp[0]; }
       if (e.k === 'TP3') hit[2] = true;
     }
-    const px = price(), live = R + rem * ((px - t.entry) * t.side / t.risk);
-    return { R: R, rem: rem, hit: hit, stop: stop, live: live, px: px };
+    const px = price(), live = R + rem * ((px - t.entry) * t.side / t.risk), prov = [false, false, false];
+    // real time: the candle still forming is not in the replay yet, so a target touched inside it is shown now (the R figures settle when the candle closes)
+    if (S.live && rem > 0) { let hi = -Infinity, lo = Infinity; for (let k = S.base.length - 1; k >= 0 && S.base[k].t + S.baseMin * 60 > cur; k--) { if (S.base[k].h > hi) hi = S.base[k].h; if (S.base[k].l < lo) lo = S.base[k].l; }
+      for (let n = 0; n < 3; n++) { if (hit[n] || (n > 0 && !hit[n - 1] && !prov[n - 1])) continue; if (t.side === 1 ? hi >= t.tp[n] : lo <= t.tp[n]) prov[n] = true; else break; } }
+    return { R: R, rem: rem, hit: hit.map((h, n) => h || prov[n]), prov: prov, stop: stop, live: live, px: px };
   }
 
   function stats(trs) {
@@ -2711,7 +2714,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     const watch = (srv, tool, input, h, opts) => {
       let on = true;
       const run = async () => { try { h({ type: 'data', result: await call(srv, tool, input) }); } catch (e) { h({ type: 'error', error: e }); } };
-      run(); const id = setInterval(() => { if (on) run(); }, Math.min(opts.refetchInterval, 30000));
+      run(); const id = setInterval(() => { if (on) run(); }, Math.min(opts.refetchInterval, 15000));
       return () => { on = false; clearInterval(id); };
     };
     return { callTool: call, watchTool: watch, rest: true, cloud: true };

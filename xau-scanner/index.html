@@ -1257,10 +1257,10 @@ const makeEngine = function () {
     for (let i = 0; i < n; i++) { const dd = Math.floor(b[i].t / 86400); if (dd !== day) { day = dd; sp = 0; sp2 = 0; k = 0; } const p = (b[i].h + b[i].l + b[i].c) / 3; sp += p; sp2 += p * p; k++; const mm = sp / k; m[i] = mm; d[i] = Math.sqrt(Math.max(0, sp2 / k - mm * mm)); c[i] = k; }
     return (tf._vw = { n: n, m: m, d: d, c: c });
   }
-  function vwSig(id, no, name, tf, i, side, entry, sl, tp, vw, why) {
+  function vwSig(id, no, name, tf, i, side, entry, sl, tp, vw, why, tp2) {
     const b = tf.bars, q = b[i], a = tf.atr[i], risk0 = Math.abs(entry - sl); if (!(risk0 >= 1.2) || risk0 > 20 || (side === 1 ? sl >= entry : sl <= entry)) return null;
-    const dist = Math.abs(tp - entry); if (id !== 'vw1' && dist < 0.8 * risk0) return null;
-    const s = mk(id, tf, i, side, entry, sl, [dist, dist + 0.25 * a, dist + 0.5 * a], [why, 'VWAP ' + vw.m.toFixed(2) + ', band ' + (vw.m - vw.d).toFixed(2) + ' to ' + (vw.m + vw.d).toFixed(2)], name); if (!s) return null;
+    const dist = Math.abs(tp - entry); if (id === 'vw2' && dist < 0.8 * risk0) return null; if (dist < 0.5 * risk0 && id === 'vw3' && !tp2) return null; const d2 = tp2 ? Math.max(Math.abs(tp2 - entry), dist + 0.25 * a) : dist + 0.25 * a;
+    const s = mk(id, tf, i, side, entry, sl, [dist, d2, d2 + 0.5 * a], [why, 'VWAP ' + vw.m.toFixed(2) + ', band ' + (vw.m - vw.d).toFixed(2) + ' to ' + (vw.m + vw.d).toFixed(2)], name); if (!s) return null;
     const cx = specCtx(tf, i); s.setupNo = no; s.setupName = name; s.state = cx.state === 'down' ? 'Trend down' : cx.state === 'up' ? 'Trend up' : 'Balance';
     s.pattern = why; s.zone = { lo: Math.min(q.l, q.c), hi: Math.max(q.h, q.c) }; s.sizeMul = 1; s.tpNames = ['VWAP rule target', '', '']; s.invalid = sl; s.blockers = []; s.status = 'triggered';
     return s;
@@ -1278,8 +1278,8 @@ const makeEngine = function () {
   };
   SPEC_FN.vw3 = function (tf, i) {
     const v = vwCtx(tf, i); if (!v) return null; const q = tf.bars[i], a = v.a; let side = 0;
-    if (q.h > v.up && q.c < v.up && q.c < q.o) side = -1; else if (q.l < v.lo && q.c > v.lo && q.c > q.o) side = 1; if (!side) return null;
-    return vwSig('vw3', 10, 'VWAP band reaction ' + (side === 1 ? 'buy' : 'sell'), tf, i, side, q.c, side === 1 ? q.l - 0.3 * a : q.h + 0.3 * a, v.m, v, 'Wick beyond the band, closed back inside, target VWAP');
+    if (q.h >= v.up - 0.3 * a && q.c < v.up && q.c < q.o) side = -1; else if (q.l <= v.lo + 0.3 * a && q.c > v.lo && q.c > q.o) side = 1; if (!side) return null; // touches or nearly reaches the band, then rejects it
+    return vwSig('vw3', 10, 'VWAP band reaction ' + (side === 1 ? 'buy' : 'sell'), tf, i, side, q.c, side === 1 ? q.l - 0.3 * a : q.h + 0.3 * a, v.m, v, 'Reacted from the ' + (side === 1 ? 'lower' : 'upper') + ' band, first target VWAP, then the other band', side === 1 ? v.up : v.lo);
   };
   const SPEC_IDS = ['s3', 'vw1', 'vw2', 'vw3']; // MA rejection plus the three VWAP rules
   function evalSpec(tf, i, cur) {
@@ -1290,7 +1290,7 @@ const makeEngine = function () {
     for (const id of on) {
       const s = SPEC_FN[id](tf, i, cur); if (!s) continue;
       if (s.blockers.length) { if (!P.sp.keepBlocked) continue; }
-      specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue; { const bb = biasAt(cur, 5, P.sp.mtfMax || 0), bi = bb.bias; s.mtfBias = bi; if (id !== 's7' && P.sp.mtfMode) { const need = P.sp.mtfMode >= 2 ? [5, 15, 30, 60] : [15, 60]; if (bb.per.some(p => p.ok && need.indexOf(p.m) >= 0 && s.side * p.s < 0)) continue; } /* the shorter timeframes must not oppose the trade: the big ones lag a turn */ if (id !== 's7' && P.sp.mtf !== null && P.sp.mtf !== undefined && s.side * bi < P.sp.mtf) continue; if (s.reasons && id !== 's7') s.reasons = s.reasons.concat(['All-timeframe trend is ' + (bi >= 25 ? 'bullish' : bi <= -25 ? 'bearish' : 'mixed') + ' (' + (bi > 0 ? '+' : '') + bi.toFixed(0) + '), the 5m entry does not fight it']); } /* all-timeframe trend gate: no buys in a bearish market, no sells in a bullish one */ s.style = (s.conf >= 4 && s.state !== 'Balance' && s.setupNo <= 3 && Math.abs(s.tp[2] - s.entry) / s.risk >= 3) ? 'SWING' : 'SCALP';
+      specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue; { const bb = biasAt(cur, 5, P.sp.mtfMax || 0), bi = bb.bias; s.mtfBias = bi; if ((id !== 's7' && id !== 'vw2' && id !== 'vw3') && P.sp.mtfMode) { const need = P.sp.mtfMode >= 2 ? [5, 15, 30, 60] : [15, 60]; if (bb.per.some(p => p.ok && need.indexOf(p.m) >= 0 && s.side * p.s < 0)) continue; } /* the shorter timeframes must not oppose the trade: the big ones lag a turn */ if ((id !== 's7' && id !== 'vw2' && id !== 'vw3') && P.sp.mtf !== null && P.sp.mtf !== undefined && s.side * bi < P.sp.mtf) continue; if (s.reasons && (id !== 's7' && id !== 'vw2' && id !== 'vw3')) s.reasons = s.reasons.concat(['All-timeframe trend is ' + (bi >= 25 ? 'bullish' : bi <= -25 ? 'bearish' : 'mixed') + ' (' + (bi > 0 ? '+' : '') + bi.toFixed(0) + '), the 5m entry does not fight it']); } /* all-timeframe trend gate: no buys in a bearish market, no sells in a bullish one */ s.style = (s.conf >= 4 && s.state !== 'Balance' && s.setupNo <= 3 && Math.abs(s.tp[2] - s.entry) / s.risk >= 3) ? 'SWING' : 'SCALP';
       if (!best || s.conf > best.conf) best = s; // setup 1 is checked first, so it wins ties
     }
     return best;

@@ -810,7 +810,7 @@ const makeEngine = function () {
   }
   function vwSig(id, no, name, tf, i, side, entry, sl, tp, vw, why, tp2) {
     const b = tf.bars, q = b[i], a = tf.atr[i], risk0 = Math.abs(entry - sl); if (!(risk0 >= 1.2) || risk0 > 20 || (side === 1 ? sl >= entry : sl <= entry)) return null;
-    const dist = Math.abs(tp - entry); if (id === 'vw2' && dist < 0.8 * risk0) return null; if (dist < 0.5 * risk0 && id === 'vw3' && !tp2) return null; const d2 = tp2 ? Math.max(Math.abs(tp2 - entry), dist + 0.25 * a) : dist + 0.25 * a;
+    if (risk0 > (P.sp.vwCap || 2.5) * a) return null; /* stretched: the stop is too far away, the move has already run, wait for the next setup */ const dist = Math.abs(tp - entry); if (id === 'vw2' && dist < 0.8 * risk0) return null; if (dist < 0.5 * risk0 && id === 'vw3' && !tp2) return null; const d2 = tp2 ? Math.max(Math.abs(tp2 - entry), dist + 0.25 * a) : dist + 0.25 * a;
     const s = mk(id, tf, i, side, entry, sl, [dist, d2, d2 + 0.5 * a], [why, 'VWAP ' + vw.m.toFixed(2) + ', band ' + (vw.m - vw.d).toFixed(2) + ' to ' + (vw.m + vw.d).toFixed(2)], name); if (!s) return null;
     const cx = specCtx(tf, i); s.setupNo = no; s.setupName = name; s.state = cx.state === 'down' ? 'Trend down' : cx.state === 'up' ? 'Trend up' : 'Balance';
     s.pattern = why; s.zone = { lo: Math.min(q.l, q.c), hi: Math.max(q.h, q.c) }; s.sizeMul = 1; s.tpNames = ['VWAP rule target', '', '']; s.invalid = sl; s.blockers = []; s.status = 'triggered';

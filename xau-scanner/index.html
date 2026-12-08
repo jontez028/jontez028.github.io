@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="1796727855">
+<meta name="build" content="1796728124">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -3036,5 +3036,6 @@ if (typeof module !== 'undefined') module.exports = Engine;
   setInterval(check, 120000); setTimeout(check, 20000);
 })();
 </script>
+<div id="buildTag" style="position:fixed;left:6px;bottom:2px;z-index:5;font:10px system-ui,sans-serif;opacity:.45;color:#9aa;pointer-events:none"></div><script>(function(){var m=document.querySelector('meta[name="build"]');var e=document.getElementById("buildTag");if(m&&e){var d=new Date(+m.content*1000);e.textContent="version "+d.toISOString().slice(5,16).replace("T"," ")+" UTC";}})();</script>
 </body>
 </html>

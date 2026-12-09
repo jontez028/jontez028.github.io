@@ -808,12 +808,28 @@ const makeEngine = function () {
     for (let i = 0; i < n; i++) { const dd = Math.floor(b[i].t / 86400); if (dd !== day) { day = dd; sp = 0; sp2 = 0; k = 0; } const p = (b[i].h + b[i].l + b[i].c) / 3; sp += p; sp2 += p * p; k++; const mm = sp / k; m[i] = mm; d[i] = Math.sqrt(Math.max(0, sp2 / k - mm * mm)); c[i] = k; }
     return (tf._vw = { n: n, m: m, d: d, c: c });
   }
+  function obTarget(side, entry, tEnd, minD, maxD) { /* distance from entry to the near edge of the closest unmitigated 1H swing zone: supply above for buys, demand below for sells */
+    const t60 = S.tfs[60]; if (!t60) return 0; const b = t60.bars; let j = b.length - 1; while (j > 4 && b[j].t + 3600 > tEnd) j--; let best = 0;
+    for (let k = j - 2; k >= Math.max(2, j - 300); k--) {
+      if (side === 1 && b[k].h >= b[k - 1].h && b[k].h >= b[k - 2].h && b[k].h >= b[k + 1].h && b[k].h >= b[k + 2].h) {
+        const edge = Math.max(b[k].o, b[k].c), d = edge - entry; if (d < minD || d > maxD) continue; let hit = false; for (let u = k + 3; u <= j; u++) if (b[u].h > b[k].h) { hit = true; break; } if (!hit && (!best || d < best)) best = d;
+      } else if (side === -1 && b[k].l <= b[k - 1].l && b[k].l <= b[k - 2].l && b[k].l <= b[k + 1].l && b[k].l <= b[k + 2].l) {
+        const edge = Math.min(b[k].o, b[k].c), d = entry - edge; if (d < minD || d > maxD) continue; let hit = false; for (let u = k + 3; u <= j; u++) if (b[u].l < b[k].l) { hit = true; break; } if (!hit && (!best || d < best)) best = d;
+      }
+    }
+    return best;
+  }
+  let vwOb = false;
   function vwSig(id, no, name, tf, i, side, entry, sl, tp, vw, why, tp2) {
     const b = tf.bars, q = b[i], a = tf.atr[i], risk0 = Math.abs(entry - sl); if (!(risk0 >= 1.2) || risk0 > 20 || (side === 1 ? sl >= entry : sl <= entry)) return null;
-    if (risk0 > (P.sp.vwCap || 2.5) * a) return null; /* stretched: the stop is too far away, the move has already run, wait for the next setup */ const dist = Math.abs(tp - entry); if (id === 'vw2' && dist < 0.8 * risk0) return null; if (dist < 0.5 * risk0 && id === 'vw3' && !tp2) return null; const d2 = tp2 ? Math.max(Math.abs(tp2 - entry), dist + 0.25 * a) : dist + 0.25 * a;
-    const s = mk(id, tf, i, side, entry, sl, [dist, d2, d2 + 0.5 * a], [why, 'VWAP ' + vw.m.toFixed(2) + ', band ' + (vw.m - vw.d).toFixed(2) + ' to ' + (vw.m + vw.d).toFixed(2)], name); if (!s) return null;
+    if (risk0 > (P.sp.vwCap || 2.5) * a) return null; /* stretched: the stop is too far away, the move has already run, wait for the next setup */ const dist = Math.abs(tp - entry); if (id === 'vw2' && dist < 0.8 * risk0) return null; if (dist < 0.5 * risk0 && id === 'vw3' && !tp2) return null; let t1 = dist, d2 = tp2 ? Math.max(Math.abs(tp2 - entry), dist + 0.25 * a) : dist + 0.25 * a, t3 = d2 + 0.5 * a;
+    vwOb = false; if (P.sp.tpSpread !== false) { /* targets a full R apart: 1R, 2R, then the opposing order block (nearest 1H swing zone past TP2) */
+      t1 = id === 'vw1' ? risk0 : Math.max(dist, risk0); d2 = id === 'vw1' ? 2 * risk0 : Math.max(tp2 ? Math.abs(tp2 - entry) : 0, t1 + risk0);
+      const ob = P.sp.tpOb === false ? 0 : obTarget(side, entry, q.t + 300, d2 + 0.75 * risk0, d2 + 6 * risk0); t3 = ob ? ob : d2 + risk0; if (ob) vwOb = true;
+    }
+    const s = mk(id, tf, i, side, entry, sl, [t1, d2, t3], [why, 'VWAP ' + vw.m.toFixed(2) + ', band ' + (vw.m - vw.d).toFixed(2) + ' to ' + (vw.m + vw.d).toFixed(2)], name); if (!s) return null;
     const cx = specCtx(tf, i); s.setupNo = no; s.setupName = name; s.state = cx.state === 'down' ? 'Trend down' : cx.state === 'up' ? 'Trend up' : 'Balance';
-    s.pattern = why; s.zone = { lo: Math.min(q.l, q.c), hi: Math.max(q.h, q.c) }; s.sizeMul = 1; s.tpNames = ['VWAP rule target', '', '']; s.invalid = sl; s.blockers = []; s.status = 'triggered';
+    s.pattern = why; s.zone = { lo: Math.min(q.l, q.c), hi: Math.max(q.h, q.c) }; s.sizeMul = 1; s.tpNames = ['First target', 'Second target', vwOb ? 'Order block' : 'Final target']; vwOb = false; s.invalid = sl; s.blockers = []; s.status = 'triggered';
     return s;
   }
   function vwCtx(tf, i) { const V = vwBuild(tf); if (i < 60 || V.c[i] < 36 || !(tf.atr[i] > 0)) return null; return { m: V.m[i], d: V.d[i], up: V.m[i] + V.d[i], lo: V.m[i] - V.d[i], pm: V.m[i - 1], pu: V.m[i - 1] + V.d[i - 1], pl: V.m[i - 1] - V.d[i - 1], a: tf.atr[i] }; }
@@ -849,11 +865,18 @@ const makeEngine = function () {
 
   /* ---------- backtest (no lookahead) ---------- */
   function simulate(tf, i, sig) {
-    const bars = tf.bars, fi = i + 1;
-    if (fi >= bars.length) return null;
-    const fb = bars[fi];
-    if (!(fb.l <= sig.entry && sig.entry <= fb.h)) return null; // limit at signal close not touched
-    const side = sig.side, risk = sig.risk, entry = sig.entry;
+    const bars = tf.bars, side = sig.side, risk = sig.risk, entry = sig.entry; let fi = -1;
+    /* the entry is a limit order at the signal price. It waits (up to 24 candles) until the market touches it. It is void, and never a trade or a loss, if the candle opens past the stop
+       or if price reaches target 1 first (the move left without us). A newer signal replaces it (see backtest). */
+    const PEND = P.sp.pendBars || 24;
+    for (let j = i + 1; j <= i + PEND; j++) {
+      if (j >= bars.length) return { pending: { side: side, entry: entry, sl: sig.sl, tp: sig.tp, risk: risk, score: sig.score, reasons: sig.reasons, trigger: sig.trigger, strat: sig.strat, sigIdx: i, sigT: bars[i].t, grade: sig.grade, conf: sig.conf, tpNames: sig.tpNames, setupName: sig.setupName, blockers: sig.blockers } };
+      const b = bars[j];
+      if (side === 1 ? b.o <= sig.sl : b.o >= sig.sl) return null;
+      if (side === 1 ? b.l <= entry : b.h >= entry) { fi = j; break; }
+      if (side === 1 ? b.h >= sig.tp[0] : b.l <= sig.tp[0]) return null;
+    }
+    if (fi < 0) return null;
     let rem = 1, R = 0, stop = sig.sl, ev = [], hit = [false, false, false], exit = null;
     const MB0 = sig.maxBars || P.maxBars; const HOLD = 288; let MB = Math.max(MB0, HOLD); // a trade is never closed by a clock: it stays open until its stop or a target is hit (24h safety cap only)
     for (let j = fi; j < bars.length && j <= fi + MB; j++) {
@@ -887,7 +910,7 @@ const makeEngine = function () {
      (A full run over seven weeks takes about 1.5 seconds and used to freeze the page on every refresh.) */
   const BTMEMO = {};
   function backtest(tf) {
-    const out = [], bars = tf.bars, lossDay = {}; let i = 60;
+    const out = [], bars = tf.bars, lossDay = {}; let i = 60; tf._pend = null;
     let used = false; const key = P.spec && !(P.sp && P.sp.loseStop) && bars.length ? tf.m + '|' + S.baseMin + '|' + bars[0].t + '|' + S.warm + '|' + JSON.stringify(P) : null, memo = key && BTMEMO[key];
     if (memo && bars.length >= memo.n && Date.now() - memo.at < 1800e3) {
       const lim = memo.n - 300; let k = 0; while (k < memo.trades.length && memo.trades[k].exitIdx < lim) k++;
@@ -901,12 +924,16 @@ const makeEngine = function () {
       if (!sig) { i++; continue; }
       const tr = simulate(tf, i, sig);
       if (!tr) { i++; continue; }
+      if (tr.pending) { tf._pend = tr.pending; i++; continue; }
+      if (tr.fillIdx > i + 1) { let newer = false; for (let k = i + 1; k < tr.fillIdx && !newer; k++) if (evalSignal(tf, k, bars[k].end)) newer = true; if (newer) { i++; continue; } } /* a newer signal replaced this waiting order */
+      tf._pend = null;
       if (P.spec && P.sp.loseStop) { const dk = Math.floor(tf.bars[i].t / 86400); if (lossDay[dk] >= P.sp.loseStop) { i++; continue; } }
       out.push(tr); if (P.spec) { const dk = Math.floor(tr.sigT / 86400); lossDay[dk] = tr.R < 0 ? (lossDay[dk] || 0) + 1 : 0; } i = P.spec && tr.exitK !== 'TIME' ? tr.exitIdx : tr.exitIdx + 1; // after a stop or target exit, scan the very same candle again so a fresh setup is seen at once
     }
     if (key) BTMEMO[key] = { trades: out, n: bars.length, at: used ? memo.at : Date.now() };
     return out;
   }
+  function pendingAt(m) { trades(m); const t = S.tfs[m], p = t && t._pend; return p && p.sigIdx >= t.bars.length - 1 - (P.sp.pendBars || 24) ? p : null; }
   function trades(m) { return S.bt[m] || (S.bt[m] = backtest(S.tfs[m])); }
   function closedAt(m, cur) { return trades(m).filter(t => t.exitEnd <= cur); }
   function openAt(m, cur) { return trades(m).find(t => t.sigEnd <= cur && t.exitEnd > cur) || null; }
@@ -964,6 +991,6 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 export default makeEngine;

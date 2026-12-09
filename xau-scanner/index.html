@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="1796816074">
+<meta name="build" content="1796849530">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -263,7 +263,7 @@ body.client #testSig, body.client #btOpen2, body.client #snapCard, body.client #
     <div class="sym"><span class="s1">XAUUSD</span><span class="lbl" id="range24">24h range</span></div>
     <div class="pxbox"><span id="px">0.00</span><span id="chg"></span></div>
     <div class="ses"><span id="sesName">Session</span><span id="sesCd">--:--:--</span></div>
-    <div class="utc"><span class="lbl">UTC time</span><span id="clock">--:--:--</span></div>
+    <div class="utc"><span class="lbl">Kenya time</span><span id="clock">--:--:--</span></div>
   </header>
 
   <main class="main">
@@ -322,6 +322,7 @@ body.client #testSig, body.client #btOpen2, body.client #snapCard, body.client #
       <button class="btn gold" id="phoneAlerts" type="button" hidden>Phone alerts</button>
       <button class="btn" id="signOut" type="button" hidden>Sign out</button>
       <button class="btn" id="alerts" type="button">Alerts on</button>
+      <button class="btn" id="volBtn" type="button" title="Alert volume">Volume</button>
       <button class="btn" id="testSig" type="button" title="Draws a made-up trade and fires the alert, to check they work">Test signal</button>
       <button class="btn" id="dataOpen" type="button">Data</button>
       <button class="btn solid" id="btOpen2" type="button">Backtest</button>
@@ -1267,12 +1268,28 @@ const makeEngine = function () {
     for (let i = 0; i < n; i++) { const dd = Math.floor(b[i].t / 86400); if (dd !== day) { day = dd; sp = 0; sp2 = 0; k = 0; } const p = (b[i].h + b[i].l + b[i].c) / 3; sp += p; sp2 += p * p; k++; const mm = sp / k; m[i] = mm; d[i] = Math.sqrt(Math.max(0, sp2 / k - mm * mm)); c[i] = k; }
     return (tf._vw = { n: n, m: m, d: d, c: c });
   }
+  function obTarget(side, entry, tEnd, minD, maxD) { /* distance from entry to the near edge of the closest unmitigated 1H swing zone: supply above for buys, demand below for sells */
+    const t60 = S.tfs[60]; if (!t60) return 0; const b = t60.bars; let j = b.length - 1; while (j > 4 && b[j].t + 3600 > tEnd) j--; let best = 0;
+    for (let k = j - 2; k >= Math.max(2, j - 300); k--) {
+      if (side === 1 && b[k].h >= b[k - 1].h && b[k].h >= b[k - 2].h && b[k].h >= b[k + 1].h && b[k].h >= b[k + 2].h) {
+        const edge = Math.max(b[k].o, b[k].c), d = edge - entry; if (d < minD || d > maxD) continue; let hit = false; for (let u = k + 3; u <= j; u++) if (b[u].h > b[k].h) { hit = true; break; } if (!hit && (!best || d < best)) best = d;
+      } else if (side === -1 && b[k].l <= b[k - 1].l && b[k].l <= b[k - 2].l && b[k].l <= b[k + 1].l && b[k].l <= b[k + 2].l) {
+        const edge = Math.min(b[k].o, b[k].c), d = entry - edge; if (d < minD || d > maxD) continue; let hit = false; for (let u = k + 3; u <= j; u++) if (b[u].l < b[k].l) { hit = true; break; } if (!hit && (!best || d < best)) best = d;
+      }
+    }
+    return best;
+  }
+  let vwOb = false;
   function vwSig(id, no, name, tf, i, side, entry, sl, tp, vw, why, tp2) {
     const b = tf.bars, q = b[i], a = tf.atr[i], risk0 = Math.abs(entry - sl); if (!(risk0 >= 1.2) || risk0 > 20 || (side === 1 ? sl >= entry : sl <= entry)) return null;
-    if (risk0 > (P.sp.vwCap || 2.5) * a) return null; /* stretched: the stop is too far away, the move has already run, wait for the next setup */ const dist = Math.abs(tp - entry); if (id === 'vw2' && dist < 0.8 * risk0) return null; if (dist < 0.5 * risk0 && id === 'vw3' && !tp2) return null; const d2 = tp2 ? Math.max(Math.abs(tp2 - entry), dist + 0.25 * a) : dist + 0.25 * a;
-    const s = mk(id, tf, i, side, entry, sl, [dist, d2, d2 + 0.5 * a], [why, 'VWAP ' + vw.m.toFixed(2) + ', band ' + (vw.m - vw.d).toFixed(2) + ' to ' + (vw.m + vw.d).toFixed(2)], name); if (!s) return null;
+    if (risk0 > (P.sp.vwCap || 2.5) * a) return null; /* stretched: the stop is too far away, the move has already run, wait for the next setup */ const dist = Math.abs(tp - entry); if (id === 'vw2' && dist < 0.8 * risk0) return null; if (dist < 0.5 * risk0 && id === 'vw3' && !tp2) return null; let t1 = dist, d2 = tp2 ? Math.max(Math.abs(tp2 - entry), dist + 0.25 * a) : dist + 0.25 * a, t3 = d2 + 0.5 * a;
+    vwOb = false; if (P.sp.tpSpread !== false) { /* targets a full R apart: 1R, 2R, then the opposing order block (nearest 1H swing zone past TP2) */
+      t1 = id === 'vw1' ? risk0 : Math.max(dist, risk0); d2 = id === 'vw1' ? 2 * risk0 : Math.max(tp2 ? Math.abs(tp2 - entry) : 0, t1 + risk0);
+      const ob = P.sp.tpOb === false ? 0 : obTarget(side, entry, q.t + 300, d2 + 0.75 * risk0, d2 + 6 * risk0); t3 = ob ? ob : d2 + risk0; if (ob) vwOb = true;
+    }
+    const s = mk(id, tf, i, side, entry, sl, [t1, d2, t3], [why, 'VWAP ' + vw.m.toFixed(2) + ', band ' + (vw.m - vw.d).toFixed(2) + ' to ' + (vw.m + vw.d).toFixed(2)], name); if (!s) return null;
     const cx = specCtx(tf, i); s.setupNo = no; s.setupName = name; s.state = cx.state === 'down' ? 'Trend down' : cx.state === 'up' ? 'Trend up' : 'Balance';
-    s.pattern = why; s.zone = { lo: Math.min(q.l, q.c), hi: Math.max(q.h, q.c) }; s.sizeMul = 1; s.tpNames = ['VWAP rule target', '', '']; s.invalid = sl; s.blockers = []; s.status = 'triggered';
+    s.pattern = why; s.zone = { lo: Math.min(q.l, q.c), hi: Math.max(q.h, q.c) }; s.sizeMul = 1; s.tpNames = ['First target', 'Second target', vwOb ? 'Order block' : 'Final target']; vwOb = false; s.invalid = sl; s.blockers = []; s.status = 'triggered';
     return s;
   }
   function vwCtx(tf, i) { const V = vwBuild(tf); if (i < 60 || V.c[i] < 36 || !(tf.atr[i] > 0)) return null; return { m: V.m[i], d: V.d[i], up: V.m[i] + V.d[i], lo: V.m[i] - V.d[i], pm: V.m[i - 1], pu: V.m[i - 1] + V.d[i - 1], pl: V.m[i - 1] - V.d[i - 1], a: tf.atr[i] }; }
@@ -1308,11 +1325,18 @@ const makeEngine = function () {
 
   /* ---------- backtest (no lookahead) ---------- */
   function simulate(tf, i, sig) {
-    const bars = tf.bars, fi = i + 1;
-    if (fi >= bars.length) return null;
-    const fb = bars[fi];
-    if (!(fb.l <= sig.entry && sig.entry <= fb.h)) return null; // limit at signal close not touched
-    const side = sig.side, risk = sig.risk, entry = sig.entry;
+    const bars = tf.bars, side = sig.side, risk = sig.risk, entry = sig.entry; let fi = -1;
+    /* the entry is a limit order at the signal price. It waits (up to 24 candles) until the market touches it. It is void, and never a trade or a loss, if the candle opens past the stop
+       or if price reaches target 1 first (the move left without us). A newer signal replaces it (see backtest). */
+    const PEND = P.sp.pendBars || 24;
+    for (let j = i + 1; j <= i + PEND; j++) {
+      if (j >= bars.length) return { pending: { side: side, entry: entry, sl: sig.sl, tp: sig.tp, risk: risk, score: sig.score, reasons: sig.reasons, trigger: sig.trigger, strat: sig.strat, sigIdx: i, sigT: bars[i].t, grade: sig.grade, conf: sig.conf, tpNames: sig.tpNames, setupName: sig.setupName, blockers: sig.blockers } };
+      const b = bars[j];
+      if (side === 1 ? b.o <= sig.sl : b.o >= sig.sl) return null;
+      if (side === 1 ? b.l <= entry : b.h >= entry) { fi = j; break; }
+      if (side === 1 ? b.h >= sig.tp[0] : b.l <= sig.tp[0]) return null;
+    }
+    if (fi < 0) return null;
     let rem = 1, R = 0, stop = sig.sl, ev = [], hit = [false, false, false], exit = null;
     const MB0 = sig.maxBars || P.maxBars; const HOLD = 288; let MB = Math.max(MB0, HOLD); // a trade is never closed by a clock: it stays open until its stop or a target is hit (24h safety cap only)
     for (let j = fi; j < bars.length && j <= fi + MB; j++) {
@@ -1346,7 +1370,7 @@ const makeEngine = function () {
      (A full run over seven weeks takes about 1.5 seconds and used to freeze the page on every refresh.) */
   const BTMEMO = {};
   function backtest(tf) {
-    const out = [], bars = tf.bars, lossDay = {}; let i = 60;
+    const out = [], bars = tf.bars, lossDay = {}; let i = 60; tf._pend = null;
     let used = false; const key = P.spec && !(P.sp && P.sp.loseStop) && bars.length ? tf.m + '|' + S.baseMin + '|' + bars[0].t + '|' + S.warm + '|' + JSON.stringify(P) : null, memo = key && BTMEMO[key];
     if (memo && bars.length >= memo.n && Date.now() - memo.at < 1800e3) {
       const lim = memo.n - 300; let k = 0; while (k < memo.trades.length && memo.trades[k].exitIdx < lim) k++;
@@ -1360,12 +1384,16 @@ const makeEngine = function () {
       if (!sig) { i++; continue; }
       const tr = simulate(tf, i, sig);
       if (!tr) { i++; continue; }
+      if (tr.pending) { tf._pend = tr.pending; i++; continue; }
+      if (tr.fillIdx > i + 1) { let newer = false; for (let k = i + 1; k < tr.fillIdx && !newer; k++) if (evalSignal(tf, k, bars[k].end)) newer = true; if (newer) { i++; continue; } } /* a newer signal replaced this waiting order */
+      tf._pend = null;
       if (P.spec && P.sp.loseStop) { const dk = Math.floor(tf.bars[i].t / 86400); if (lossDay[dk] >= P.sp.loseStop) { i++; continue; } }
       out.push(tr); if (P.spec) { const dk = Math.floor(tr.sigT / 86400); lossDay[dk] = tr.R < 0 ? (lossDay[dk] || 0) + 1 : 0; } i = P.spec && tr.exitK !== 'TIME' ? tr.exitIdx : tr.exitIdx + 1; // after a stop or target exit, scan the very same candle again so a fresh setup is seen at once
     }
     if (key) BTMEMO[key] = { trades: out, n: bars.length, at: used ? memo.at : Date.now() };
     return out;
   }
+  function pendingAt(m) { trades(m); const t = S.tfs[m], p = t && t._pend; return p && p.sigIdx >= t.bars.length - 1 - (P.sp.pendBars || 24) ? p : null; }
   function trades(m) { return S.bt[m] || (S.bt[m] = backtest(S.tfs[m])); }
   function closedAt(m, cur) { return trades(m).filter(t => t.exitEnd <= cur); }
   function openAt(m, cur) { return trades(m).find(t => t.sigEnd <= cur && t.exitEnd > cur) || null; }
@@ -1423,7 +1451,7 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 
 const Engine = makeEngine();
@@ -1439,12 +1467,12 @@ if (typeof module !== 'undefined') module.exports = Engine;
   const st = { early: {}, off: 0, zoom: 0, step: 5, N: 100, res: 5, ct: 'light', sess: true, ema: false, tf: 5, hover: null, ws: null, retry: null, seen: null, alerts: true, dirty: false, lastTick: 0, tickerKey: '', mode: 'demo', pollMs: 120000, watchMs: 0, unwatch: null, mcp: null, daily: null, connecting: false, note: '', err: '', staleAfter: 90000, limit: 0, conv: u => u, tzName: 'UTC', closedPrev: null };
   const pad2 = n => String(n).padStart(2, '0');
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const hm = t => { const d = new Date(t * 1000); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); };
-  const dm = t => { const d = new Date(t * 1000); return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1); };
-  const stampL = t => { const d = new Date(t * 1000); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + hm(t); };
-  const lmin = t => { const d = new Date(t * 1000); return d.getHours() * 60 + d.getMinutes(); };
-  const lday = t => { const d = new Date(t * 1000); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
-  const TZ = (() => { const o = -new Date().getTimezoneOffset(), a = Math.abs(o); return 'UTC' + (o >= 0 ? '+' : '-') + Math.floor(a / 60) + (a % 60 ? ':' + pad2(a % 60) : ''); })();
+  const hm = t => { const d = new Date((t + 10800) * 1000); return pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()); };
+  const dm = t => { const d = new Date((t + 10800) * 1000); return pad2(d.getUTCDate()) + '/' + pad2(d.getUTCMonth() + 1); };
+  const stampL = t => { const d = new Date((t + 10800) * 1000); return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate()) + ' ' + hm(t); };
+  const lmin = t => { const d = new Date((t + 10800) * 1000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+  const lday = t => { const d = new Date((t + 10800) * 1000); return d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate(); };
+  const TZ = 'UTC+3';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
   st.tv = ls.get('xau.tv3') === null ? !(window.claude && window.claude.use) : ls.get('xau.tv3') === '1';
@@ -1522,7 +1550,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
   const fixRows = rows => rows.map(r => ({ t: st.conv(r.t), o: r.o, h: r.h, l: r.l, c: r.c })).filter(r => marketOpen(r.t));
   const isClosed = () => st.mode === 'twelve' && !marketOpen(Date.now() / 1000);
   const reopenAt = () => { let t = Math.ceil(Date.now() / 900000) * 900; for (let i = 0; i < 400 && !marketOpen(t); i++) t += 900; return t; };
-  const openLabel = () => { const t = reopenAt(), d = new Date(t * 1000); return DOW[d.getDay()] + ' ' + hm(t) + ' ' + TZ; };
+  const openLabel = () => { const t = reopenAt(), d = new Date((t + 10800) * 1000); return DOW[d.getUTCDay()] + ' ' + hm(t) + ' ' + TZ; };
   const curLive = base => (st.mode === 'twelve' && !marketOpen(Date.now() / 1000) ? base.length - 1 : base.length - 2);
   function tdQuote(res) {
     const l = tdText(res).trim().split('\n'), h = l[0].split(';'), v = (l[1] || '').split(';'), o = {};
@@ -1852,16 +1880,29 @@ if (typeof module !== 'undefined') module.exports = Engine;
     unlocked = !!actx; if (unlocked) { hint.hidden = true; ['pointerdown', 'keydown', 'touchstart'].forEach(ev => window.removeEventListener(ev, unlock, true)); }
   }
   ['pointerdown', 'keydown', 'touchstart'].forEach(ev => window.addEventListener(ev, unlock, true));
+  /* alert volume: 0 to 100 percent, remembered on this device, default 25 percent so the first alarm is not a shock */
+  function vol() { let v = 0.25; try { const x = parseFloat(localStorage.getItem('xau.vol')); if (x >= 0 && x <= 1) v = x; } catch (e) {} return Math.min(1, v) * 0.5; }
+  (function volPanel() {
+    const p = document.createElement('div'); p.id = 'volPanel'; p.hidden = true;
+    p.style.cssText = 'position:fixed;right:16px;bottom:76px;z-index:60;background:#12161d;color:#dfe6ee;border:1px solid #2a3340;border-radius:8px;padding:12px 14px;width:230px;box-shadow:0 6px 24px #0008;font:600 12px "IBM Plex Sans",sans-serif';
+    let v0 = 25; try { const x = parseFloat(localStorage.getItem('xau.vol')); if (x >= 0 && x <= 1) v0 = Math.round(x * 100); } catch (e) {}
+    p.innerHTML = '<div style="display:flex;justify-content:space-between;margin-bottom:8px"><span>ALERT VOLUME</span><span id="volNum">' + v0 + '%</span></div><input id="volRange" type="range" min="0" max="100" value="' + v0 + '" style="width:100%"><button class="btn" id="volTest" type="button" style="margin-top:10px;width:100%">Play test sound</button>';
+    document.body.appendChild(p);
+    const r = p.querySelector('#volRange'), n = p.querySelector('#volNum');
+    r.oninput = () => { n.textContent = r.value + '%'; try { localStorage.setItem('xau.vol', String(r.value / 100)); } catch (e) {} };
+    p.querySelector('#volTest').onclick = () => { unlock(); beep('Volume test'); };
+    document.addEventListener('click', e => { const b = document.getElementById('volBtn'); if (!b) return; if (e.target.closest('#volBtn')) p.hidden = !p.hidden; else if (!e.target.closest('#volPanel')) p.hidden = true; });
+  })();
   function beep(say) {
     if (!unlocked) { hint.hidden = false; return; }
     try {
       const t0 = actx.currentTime + 0.02;
       for (let n = 0; n < 8; n++) {
         const o = actx.createOscillator(), g = actx.createGain(), a = t0 + n * 0.34;
-        o.type = 'square'; o.frequency.value = n % 2 ? 1175 : 880; g.gain.value = 1; o.connect(g); g.connect(actx.destination); o.start(a); o.stop(a + 0.26);
+        o.type = 'square'; o.frequency.value = n % 2 ? 1175 : 880; g.gain.value = vol(); o.connect(g); g.connect(actx.destination); o.start(a); o.stop(a + 0.26);
       }
     } catch (e) {}
-    try { if (say && window.speechSynthesis) { const u = new SpeechSynthesisUtterance(say); u.volume = 1; u.rate = 0.95; setTimeout(() => speechSynthesis.speak(u), 2800); } } catch (e) {}
+    try { if (say && window.speechSynthesis) { const u = new SpeechSynthesisUtterance(say); u.volume = Math.max(0.05, vol() * 2); u.rate = 0.95; setTimeout(() => speechSynthesis.speak(u), 2800); } } catch (e) {}
     try { const t = document.title; let k = 0; const iv = setInterval(() => { document.title = k++ % 2 ? t : '⚠ XAU SIGNAL'; if (k > 12) { clearInterval(iv); document.title = t; } }, 600); } catch (e) {}
   }
   /* Targets by the live price: the engine only knows candles that have closed, so the candle still forming is scanned here as well. */
@@ -1882,6 +1923,8 @@ if (typeof module !== 'undefined') module.exports = Engine;
     return { R: R, rem: rem, hit: hit, stop: stop, stopped: stopped, done: stopped || hit[2] };
   }
   function liveStatus(open, cur) {
+    if (open.pending) return { R: 0, rem: 1, hit: [false, false, false], stop: open.sl, stopped: false, live: 0, px: E.price() };
+    if (open.done) { const d0 = E.statusAt(open, cur); return { R: d0.R, rem: 0, hit: [true, true, true], stop: d0.stop, stopped: false, live: d0.R, px: E.price() }; }
     if (open.early) { const p = earlyProgress(open, open.sigT); return { R: p.R, rem: p.rem, hit: p.hit, stop: p.stop, stopped: p.stopped, live: p.R + p.rem * ((E.price() - open.entry) * open.side / open.risk), px: E.price() }; }
     const s = E.statusAt(open, cur), tf = E.S.tfs[SM()], base = E.S.base; if (!tf) return s;
     const j = E.lastDone(tf, cur), side = open.side, hit = s.hit.slice(); let stop = s.stop, rem = s.rem, R = s.R, stopped = false;
@@ -1982,6 +2025,11 @@ if (typeof module !== 'undefined') module.exports = Engine;
       const tf = E.S.tfs[m]; if (!tf) return null; const sg = e.sig;
       return { early: true, side: sg.side, entry: sg.entry, sl: sg.sl, tp: sg.tp, risk: sg.risk, score: sg.score, reasons: sg.reasons, trigger: 'EARLY ' + sg.trigger, kept: !!e.kept, counter: sg.counter, lt: sg.lt, sigIdx: E.lastDone(tf, cur) + 1, sigEnd: 0, sigT: e.barT, seenAt: e.at / 1000, ev: [], costR: 0, exitEnd: Infinity };
     }
+    const pe = !isClosed() && E.pendingAt(m);
+    if (pe) return Object.assign({}, pe, { pending: true, early: false, sigEnd: 0, ev: [], costR: 0, trigger: 'Waiting limit order. ' + (pe.trigger || ''), score: pe.score || 0, reasons: pe.reasons || [] });
+    /* a trade that reached its last target stays on screen until the next setup replaces it */
+    const lastDone = !isClosed() && E.closedAt(m, cur).slice(-1)[0];
+    if (lastDone && lastDone.exitK === 'TP3') return Object.assign({}, lastDone, { done: true });
     return null;
   }
   function makeFake(side) {
@@ -2016,7 +2064,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     return { name: name, cd: '-' + pad2(Math.floor(sec / 3600)) + ':' + pad2(Math.floor(sec % 3600 / 60)) + ':' + pad2(sec % 60) };
   }
   function tickClock() {
-    const d = new Date(); $('#clock').textContent = pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()) + ':' + pad2(d.getUTCSeconds());
+    const d = new Date(); const k3 = new Date(d.getTime() + 10800000); $('#clock').textContent = pad2(k3.getUTCHours()) + ':' + pad2(k3.getUTCMinutes()) + ':' + pad2(k3.getUTCSeconds());
     const s = sessionNow(d); $('#sesName').textContent = s.name; $('#sesCd').textContent = s.cd;
     if (st.mode === 'twelve' && st.mcp) { const want = marketOpen(Date.now() / 1000) ? st.pollMs : 600000; if (st.watchMs && st.watchMs !== want) startWatch(st.mcp); }
     const closedNow = !marketOpen(Date.now() / 1000);
@@ -2262,7 +2310,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     const raw = []; let prevDay = k0 > 0 ? lday(tf.bars[k0 - 1].t) : -1;
     for (let k = k0; k <= k1; k++) {
       const b = barAt(k), dk = lday(b.t);
-      if (dk !== prevDay) { const d = new Date(b.t * 1000); raw.push({ k: k, day: true, label: d.getDate() === 1 ? MON[d.getMonth()] : String(d.getDate()) }); prevDay = dk; }
+      if (dk !== prevDay) { const d = new Date((b.t + 10800) * 1000); raw.push({ k: k, day: true, label: d.getUTCDate() === 1 ? MON[d.getUTCMonth()] : String(d.getUTCDate()) }); prevDay = dk; }
       else if (spacing && lmin(b.t) % spacing === 0) raw.push({ k: k, day: false, label: hm(b.t) });
     }
     const keep = raw.filter(t => t.day);
@@ -2353,7 +2401,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
       const hx = Math.round(X(hk)) + .5, hy = Math.round(Math.max(padT, Math.min(padT + plotH, hv.y))) + .5;
       g.strokeStyle = T.mute; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(hx, padT); g.lineTo(hx, padT + plotH); g.moveTo(0, hy); g.lineTo(plotW, hy); g.stroke(); g.setLineDash([]);
       const pv = hi - (hy - padT) / plotH * (hi - lo); g.fillStyle = T.xh; g.fillRect(plotW + 2, hy - 9, padR - 4, 18); g.fillStyle = T.xhText; g.textAlign = 'left'; g.fillText(fmt(pv), plotW + 6, hy);
-      const bt = barAt(hk), d = new Date(bt.t * 1000), lab = DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MON[d.getMonth()] + " '" + String(d.getFullYear()).slice(2) + '  ' + hm(bt.t), tw = g.measureText(lab).width + 16;
+      const bt = barAt(hk), d = new Date((bt.t + 10800) * 1000), lab = DOW[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MON[d.getUTCMonth()] + " '" + String(d.getUTCFullYear()).slice(2) + '  ' + hm(bt.t), tw = g.measureText(lab).width + 16;
       const lx = Math.max(2, Math.min(plotW - tw, hx - tw / 2)); g.fillStyle = T.xh; g.fillRect(lx, padT + plotH + 2, tw, 18); g.fillStyle = T.xhText; g.textAlign = 'center'; g.fillText(lab, lx + tw / 2, padT + plotH + 11);
     }
     // legend line in the top left, like TradingView
@@ -2409,7 +2457,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     $('#bTv').setAttribute('aria-pressed', !!st.tv); f.hidden = !st.tv;
     $('#chart').style.visibility = st.tv ? 'hidden' : ''; ['#ohlc', '#toLatest', '#legend', '#banner'].forEach(s => { if (st.tv) $(s).hidden = true; });
     if (!st.tv) { if (typeof drawChart === 'function') setTimeout(drawChart, 0); return; }
-    let tz = 'Etc/UTC'; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || tz; } catch (e) {}
+    let tz = 'Africa/Nairobi';
     const q = { symbol: 'OANDA:XAUUSD', interval: TVI[st.tf] || '15', theme: st.ct === 'dark' ? 'dark' : 'light', style: '1', timezone: tz, locale: 'en', hidesidetoolbar: '0', withdateranges: '1', hide_top_toolbar: '1', saveimage: '0', allow_symbol_change: '0', toolbarbg: st.ct === 'dark' ? '0e131a' : 'ffffff', 'overrides': '{}' };
     const key = JSON.stringify(q); if (key === tvKey) return; tvKey = key;
     f.src = 'https://s.tradingview.com/widgetembed/?' + Object.keys(q).map(k => k + '=' + encodeURIComponent(q[k])).join('&');
@@ -2441,6 +2489,16 @@ if (typeof module !== 'undefined') module.exports = Engine;
     return '<div class="note" style="margin-top:6px"><b class="lbl" style="margin-right:6px">All timeframes</b>' + (bits.length ? bits.join(' &middot; ') : 'no signal right now, still scanning') + '</div>';
   }
   /* When a signal was posted, how old it is, and whether it is still worth entering. Posted = the moment its candle closed (an early signal: when it first showed). */
+  /* an entry that is posted within 15 minutes after, or 30 minutes before, a high impact USD release is flagged as high risk */
+  function newsRisk(tSec) {
+    if (!NEWS || !NEWS.rows) return null; const t = tSec * 1000;
+    for (const e of NEWS.rows) { if (e.impact !== 'High') continue; const x = new Date(e.ts).getTime(); if (x - t <= 30 * 60e3 && t - x <= 15 * 60e3) return { title: e.title, at: x }; } return null;
+  }
+  function newsRiskHtml(open, t) {
+    if (open.test || open.done) return ''; const r = newsRisk(open.pending || open.early ? Date.now() / 1000 : t); if (!r) return '';
+    const nt0 = new Date(r.at).toLocaleTimeString('en-GB', { timeZone: 'Africa/Nairobi', hour: '2-digit', minute: '2-digit', hour12: false });
+    return '<div class="warn" style="margin:0 0 8px"><b>HIGH RISK ENTRY (news)</b>: ' + esc(r.title) + ' at ' + nt0 + ' ' + TZ + '. Price can spike through the stop. Smaller size or skip it.</div>';
+  }
   function postedInfo(open, m, s) {
     const nowT = E.S.live ? Date.now() / 1000 : E.S.base[E.S.cursor].t + E.S.baseMin * 60;
     const t = open.early ? (open.seenAt || nowT) : open.sigT + m * 60;
@@ -2449,6 +2507,8 @@ if (typeof module !== 'undefined') module.exports = Engine;
     const chase = (s.px - open.entry) * open.side;   // positive: price already ran past the entry in the trade's direction
     let verdict, cls = 'note';
     if (open.test) { verdict = 'Test signal.'; }
+    else if (open.pending) { verdict = 'Waiting limit order at ' + fmt(open.entry) + '. It fills only when price comes to the entry. It is dropped without a loss if price reaches TP1 or the stop first, or when a newer signal replaces it.'; cls = 'warn'; }
+    else if (open.done) { verdict = 'All three targets were hit. This stays here until the next setup arrives.'; }
     else if (open.early) { verdict = 'Not confirmed. Wait for the candle to close before entering.'; cls = 'warn'; }
     else if (s.stopped) { verdict = 'Stopped out. Do not enter.'; cls = 'warn'; }
     else if (s.hit[0]) { verdict = 'TP1 already hit. Too late to enter, wait for the next signal.'; cls = 'warn'; }
@@ -2456,9 +2516,15 @@ if (typeof module !== 'undefined') module.exports = Engine;
     else if (mins > 2 * m) { verdict = 'Old signal, posted over ' + 2 * m + ' min ago. Only enter if price is still at ' + fmt(open.entry) + '.'; cls = 'warn'; }
     else if (chase >= 0) { verdict = 'Fresh. Price is at the entry, you can enter now.'; }
     else { verdict = 'Fresh. Price is ' + (-chase).toFixed(2) + ' ' + (open.side === 1 ? 'below' : 'above') + ' the entry, so a limit order at ' + fmt(open.entry) + ' fills when it comes back.'; }
-    return { t: t, mins: mins, ago: ago, verdict: verdict, cls: cls, html: '<div class="' + cls + '" style="margin:0 0 8px"><b class="num">Posted ' + hm(t) + ' ' + TZ + '</b> &middot; ' + ago + '<br>' + verdict + '</div>' };
+    return { t: t, mins: mins, ago: ago, verdict: verdict, cls: cls, html: newsRiskHtml(open, t) + '<div class="' + cls + '" style="margin:0 0 8px"><b class="num">Posted ' + hm(t) + ' ' + TZ + '</b> &middot; ' + ago + '<br>' + verdict + '</div>' };
   }
-  function renderSignal() { renderSignalCore(); $('#sigBody').insertAdjacentHTML('beforeend', radar()); }
+  function recent3() {
+    const m = SM(), cur = E.S.cursor, why = { 'TP3': 'TP3 hit, all targets', 'STOP+1R': 'TP2 hit, then stopped at TP1', 'BE': 'TP1 hit, then breakeven', 'SL': 'Stop loss hit', 'TIME': 'Closed by time' };
+    const o = getOpen(m, cur), key = o && !o.early && !o.pending && !o.test ? o.sigT : null;
+    const rows = E.closedAt(m, cur).filter(t => t.sigT !== key).slice(-3).reverse(); if (!rows.length) return '';
+    return '<div class="note" style="margin:10px 0 0"><b>Last 3 signals</b></div><div class="tk" style="margin-top:6px">' + rows.map(t => '<div class="tkrow ' + (t.R > 0 ? 'tp done' : 'sl') + '" style="grid-template-columns:1fr auto"><span class="n">' + (t.side === 1 ? 'Buy' : 'Sell') + ' ' + fmt(t.entry) + ' <span class="mute">' + dm(t.sigT + m * 60) + ' ' + hm(t.sigT + m * 60) + '</span><br><span class="mute">' + esc(why[t.exitK] || t.exitK) + '</span></span><span class="d ' + (t.R > 0 ? 'up' : 'dn') + '">' + sgn(t.R) + 'R</span></div>').join('') + '</div>';
+  }
+  function renderSignal() { renderSignalCore(); $('#sigBody').insertAdjacentHTML('beforeend', recent3() + radar()); }
   function renderSignalCore() {
     const m = SM(), cur = E.S.cursor, closed = isClosed() && !st.fake, open = closed ? null : getOpen(m, cur), pill = $('#sigPill'), body = $('#sigBody');
     $('#sigTitle').textContent = 'Signal ' + E.LABEL[m];
@@ -2471,7 +2537,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
         (last ? '<div class="note">Last signal: ' + (last.side === 1 ? 'buy' : 'sell') + ' ' + fmt(last.entry) + ' at ' + dm(last.sigT + m * 60) + ' ' + hm(last.sigT + m * 60) + ', <b class="num ' + (last.R > 0 ? 'up' : 'dn') + '">' + sgn(last.R) + 'R</b> (' + last.exitK + ').</div>' : '');
     } else if (open) {
       const s = liveStatus(open, cur), buy = open.side === 1;
-      pill.textContent = (open.early ? 'Early ' : '') + (buy ? 'Buy' : 'Sell'); pill.className = 'pill ' + (buy ? 'buy' : 'sell');
+      pill.textContent = (open.early ? 'Early ' : open.pending ? 'Pending ' : open.done ? 'Done ' : '') + (buy ? 'Buy' : 'Sell'); pill.className = 'pill ' + (buy ? 'buy' : 'sell');
       sigCard.classList.add('hot'); sigCard.classList.toggle('sellc', !buy);
       const rows = [['Entry', open.entry, null], ['SL', s.stop, null], ['TP1', open.tp[0], 0], ['TP2', open.tp[1], 1], ['TP3', open.tp[2], 2]];
       const pi = postedInfo(open, m, s);
@@ -2612,7 +2678,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
   const AUTH = { on: !(window.claude && window.claude.use), sess: null, me: null, ok: false, started: false, mode: 'in' };
   if (AUTH.on) { let rr = ''; try { rr = localStorage.getItem('xau.role') || ''; } catch (e) {} if (rr !== 'admin') document.body.classList.add('client'); } // until the account is known, show the client view; the admin gets the full view once signed in
   const SKEY = 'xau.sb';
-  const dshort = v => v ? new Date(v).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
+  const dshort = v => v ? new Date(v).toLocaleDateString('en-GB', { timeZone: 'Africa/Nairobi', day: '2-digit', month: 'short', year: 'numeric' }) : '-';
   function sbSet(j) {
     AUTH.sess = { access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at || Math.floor(Date.now() / 1000) + (j.expires_in || 3600), user: j.user || (AUTH.sess && AUTH.sess.user) };
     ls.set(SKEY, JSON.stringify(AUTH.sess));
@@ -2654,7 +2720,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     if (!NEWS.built) { el.innerHTML = '<div id="newsTop"></div><div id="newsList"></div>'; NEWS.built = true; NEWS.listHtml = ''; }
     const topEl = $('#newsTop'), listEl = $('#newsList');
     const put = (topHtml, listHtml) => { if (topEl.innerHTML !== topHtml) topEl.innerHTML = topHtml; if (listHtml !== NEWS.listHtml) { const was = listEl.querySelector('details'); const open = !!(was && was.open); listEl.innerHTML = listHtml; if (open) { const d = listEl.querySelector('details'); if (d) d.open = true; } NEWS.listHtml = listHtml; } };
-    const now = Date.now(), nt = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+    const now = Date.now(), nt = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: 'Africa/Nairobi', hour: '2-digit', minute: '2-digit', hour12: false });
     const cd = ms => { const m = Math.floor(ms / 60000), sec = Math.floor(ms / 1000) % 60; return m >= 120 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + ':' + pad2(sec); };
     const list = NEWS.rows.map(e => Object.assign({ t: new Date(e.ts).getTime() }, e)).filter(e => e.t > now - 15 * 60e3);
     if (!list.length) { put('<div class="note">News (Forex Factory): no USD high or medium impact events in the next 7 days.</div>', ''); return; }
@@ -2667,7 +2733,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
       else top = 'Next high impact news in <b>' + cd(d) + '</b>: ' + esc(nx.title) + ' at ' + nt(nx.t) + ' (' + TZ + ').';
       [30, 15, 5].forEach(w => { const k = nx.id + w; if (d > 0 && d <= w * 60e3 && !NEWS.said[k] && NEWS.at) { NEWS.said[k] = 1; if (st.alerts) beep('News in ' + w + ' minutes. ' + nx.title); } });
     } else top = 'No high impact USD news ahead this week.';
-    const dn = new Date(now).toDateString(), rows = list.slice(0, 8).map(e => '<tr><td>' + (new Date(e.t).toDateString() === dn ? 'Today' : new Date(e.t).toLocaleDateString([], { weekday: 'short' })) + ' ' + nt(e.t) + '</td><td><b class="' + (e.impact === 'High' ? 'dn' : 'gold') + '">' + e.impact + '</b></td><td>' + esc(e.title) + '</td><td>' + esc(e.forecast || '') + '</td><td>' + esc(e.previous || '') + '</td></tr>').join('');
+    const kd = x => new Date(x).toLocaleDateString('en-GB', { timeZone: 'Africa/Nairobi' }), dn = kd(now), rows = list.slice(0, 8).map(e => '<tr><td>' + (kd(e.t) === dn ? 'Today' : new Date(e.t).toLocaleDateString('en-GB', { timeZone: 'Africa/Nairobi', weekday: 'short' })) + ' ' + nt(e.t) + '</td><td><b class="' + (e.impact === 'High' ? 'dn' : 'gold') + '">' + e.impact + '</b></td><td>' + esc(e.title) + '</td><td>' + esc(e.forecast || '') + '</td><td>' + esc(e.previous || '') + '</td></tr>').join('');
     put('<div class="' + cls + '" style="margin:0 0 4px">' + top + '</div>', '<details><summary class="lbl" style="cursor:pointer">Upcoming USD news (Forex Factory)</summary><div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:12px"><tr><th>Time (' + TZ + ')</th><th>Impact</th><th>Event</th><th>Forecast</th><th>Previous</th></tr>' + rows + '</table></div></details>');
   }
   smcBuildUi();

@@ -223,7 +223,7 @@ const makeEngine = function () {
   // Only the strategies that made money in the signal history (3 Nov to 24 Nov, 79 signals): liquidity sweep +6.3R, Bollinger fade +5.6R, Fibonacci +5.2R.
   // Dropped: EMA pullback (-4.7R, 42% wins), short-term trend (-3.5R, 25% wins), RSI(2) pullback (-0.6R), breakout and opening range (scratches only).
   // To bring one back, add its id here, or set this to null to allow all 14.
-  P.enabled = ['s3', 'vw1', 'vw2', 'vw3'];
+  P.enabled = ['vw1', 'vw2', 'vw3'];
   // Optional per-strategy minimum timeframe in minutes (strategy missing from the map is off). null = no gate.
   // Left off: after fixing a timestamp error in my tests, no strategy shows a proven edge on 15m or 1H.
   P.mt = null;
@@ -832,7 +832,7 @@ const makeEngine = function () {
     if (q.h >= v.up - 0.3 * a && q.c < v.up && q.c < q.o) side = -1; else if (q.l <= v.lo + 0.3 * a && q.c > v.lo && q.c > q.o) side = 1; if (!side) return null; // touches or nearly reaches the band, then rejects it
     return vwSig('vw3', 10, 'VWAP band reaction ' + (side === 1 ? 'buy' : 'sell'), tf, i, side, q.c, side === 1 ? q.l - 0.3 * a : q.h + 0.3 * a, v.m, v, 'Reacted from the ' + (side === 1 ? 'lower' : 'upper') + ' band, first target VWAP, then the other band', side === 1 ? v.up : v.lo);
   };
-  const SPEC_IDS = ['s3', 'vw1', 'vw2', 'vw3']; // MA rejection plus the three VWAP rules
+  const SPEC_IDS = ['vw1', 'vw2', 'vw3']; // the three VWAP rules only (MA rejection was removed)
   function evalSpec(tf, i, cur) {
     if (tf.m !== P.entryTf || i < 60) return null;
     const h = hourOf(tf.bars[i].t + 300); if (h < P.sp.hours[0] || h >= P.sp.hours[1]) return null;

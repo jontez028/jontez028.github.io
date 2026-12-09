@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="1796850819">
+<meta name="build" content="1796853843">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2575,7 +2575,11 @@ if (typeof module !== 'undefined') module.exports = Engine;
     $('#snapTitle').textContent = 'Backtest ' + E.LABEL[m];
     if (!s) { $('#snap').innerHTML = '<div style="grid-column:1/-1"><span class="lbl">No closed trades yet</span></div>'; return; }
     const t = [['Win rate', (s.wr * 100).toFixed(0) + '%', s.wr >= .5 ? 'up' : 'dn'], ['Profit factor', isFinite(s.pf) ? s.pf.toFixed(2) : 'n/a', s.pf >= 1 ? 'up' : 'dn'], ['Expectancy', sgn(s.exp) + 'R', s.exp >= 0 ? 'up' : 'dn'], ['Trades', s.n + '', '']];
-    $('#snap').innerHTML = t.map(x => '<div><span class="lbl">' + x[0] + '</span><div class="v ' + x[2] + '">' + x[1] + '</div></div>').join('');
+    /* running figures since the VWAP strategies went live (7 Dec 2026, 16:00 Kenya time): they keep growing as new trades close */
+    const lv = cl.filter(x => x.sigT >= 1796648000), lw = lv.filter(x => x.R > 0).length, lr = lv.reduce((q, x) => q + x.R, 0), lt = lv.filter(x => x.exitK === 'TP3').length;
+    const live = lv.length ? [['Win rate', Math.round(lw / lv.length * 100) + '%', lw / lv.length >= .5 ? 'up' : 'dn'], ['Total R', sgn(lr) + 'R', lr >= 0 ? 'up' : 'dn'], ['Trades', lv.length + '', ''], ['Full target', lt + '', '']] : [];
+    $('#snap').innerHTML = t.map(x => '<div><span class="lbl">' + x[0] + '</span><div class="v ' + x[2] + '">' + x[1] + '</div></div>').join('') +
+      (live.length ? '<div style="grid-column:1/-1;border-top:1px solid var(--line,#2a3340);padding-top:8px;margin-top:2px"><span class="lbl">Since the VWAP start (7 Dec)</span></div>' + live.map(x => '<div><span class="lbl">' + x[0] + '</span><div class="v ' + x[2] + '">' + x[1] + '</div></div>').join('') : '');
   }
   function renderBottom() {
     const z = E.zones(E.S.cursor), px = z.price;

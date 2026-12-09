@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="1796849530">
+<meta name="build" content="1796850819">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2438,7 +2438,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
   const TVI = { 1: '1', 5: '5', 15: '15', 30: '30', 60: '60', 120: '120', 240: '240' };
   let tvKey = '';
   function tvSig() {
-    const d = $('#tvsig'); d.hidden = !st.tv; if (!st.tv) return;
+    const d = $('#tvsig'); d.hidden = true; return; /* the overlay on top of the chart was removed at the user's request */
     const m = SM(), cur = E.S.cursor, lab = E.LABEL[m], f = x => fmt(x);
     let h;
     if (!E.S.live) h = '<b class="dn">No live data.</b> ' + (st.mode === 'demo' || E.S.source === 'Simulated' ? 'Press Data and add your Twelve Data API key, then these signals are real.' : 'File data only.');

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="1796728124">
+<meta name="build" content="1796816074">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -365,6 +365,15 @@ body.client #testSig, body.client #btOpen2, body.client #snapCard, body.client #
         <button class="btn solid" id="gGo" type="submit">Sign in</button>
       </form>
       <p class="sub" id="gHint" style="margin:12px 0 0">New accounts get a 2 day free trial.</p>
+      <p class="sub" style="margin:10px 0 0"><a href="#" id="gForgot">Forgot password?</a></p>
+    </div>
+    <div id="gReset" hidden>
+      <p style="margin:0 0 12px">Choose a new password for your account.</p>
+      <form id="gResetForm">
+        <label class="fld"><span>New password</span><input id="gNew" type="password" autocomplete="new-password" minlength="6" required></label>
+        <div class="gmsg" id="gRMsg" role="status"></div>
+        <button class="btn solid" id="gRGo" type="submit">Save new password</button>
+      </form>
     </div>
     <div id="gLocked" hidden>
       <p id="gLockMsg" style="margin:0 0 12px"></p>
@@ -2728,7 +2737,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     AUTH.mode = m; const up = m === 'up';
     $('#gtIn').setAttribute('aria-pressed', String(!up)); $('#gtUp').setAttribute('aria-pressed', String(up));
     $('#fName').hidden = !up; $('#fPhone').hidden = !up; $('#gGo').textContent = up ? 'Create account' : 'Sign in';
-    $('#gPass').autocomplete = up ? 'new-password' : 'current-password'; $('#gHint').hidden = !up; gmsg('');
+    $('#gPass').autocomplete = up ? 'new-password' : 'current-password'; $('#gHint').hidden = !up; gmsg(''); const fg = $('#gForgot'); if (fg) fg.parentElement.hidden = up;
   }
   async function submitAuth(ev) {
     ev.preventDefault(); const email = $('#gEmail').value.trim(), pw = $('#gPass').value, up = AUTH.mode === 'up';
@@ -2747,6 +2756,34 @@ if (typeof module !== 'undefined') module.exports = Engine;
     } catch (e) { gmsg(e.message, 'err'); }
     finally { $('#gGo').disabled = false; }
   }
+  /* forgot password: email a reset link, then let the person choose a new password when they come back through it */
+  $('#gForgot').onclick = async ev => {
+    ev.preventDefault(); const email = $('#gEmail').value.trim();
+    if (!email) { gmsg('Type your email above first, then tap Forgot password.', 'err'); return; }
+    gmsg('Sending the reset link...');
+    try {
+      const r = await fetch(SB_URL + '/auth/v1/recover?redirect_to=' + encodeURIComponent(location.origin + location.pathname), { method: 'POST', headers: { apikey: SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email }) });
+      if (!r.ok) { const j = await sbJson(r); throw new Error(sbErr(j)); }
+      gmsg('If that email has an account, a reset link is on its way. Open it on this device. Check your spam folder too.', 'ok');
+    } catch (e) { gmsg(e.message, 'err'); }
+  };
+  (function recoveryLanding() {
+    const h = location.hash || ''; if (!/type=recovery/.test(h) || !/access_token=/.test(h)) return;
+    const tok = (/[#&]access_token=([^&]+)/.exec(h) || [])[1]; if (!tok) return;
+    AUTH.rec = true; const keepHide = gate.hide; gate.hide = () => { if (!AUTH.rec) keepHide(); };
+    const showReset = () => { $('#auth').hidden = false; $('#gForms').hidden = true; $('#gLocked').hidden = true; $('#gReset').hidden = false; };
+    showReset(); setInterval(() => { if (AUTH.rec) showReset(); }, 500);
+    $('#gResetForm').onsubmit = async ev => {
+      ev.preventDefault(); const pw = $('#gNew').value, m = $('#gRMsg'); $('#gRGo').disabled = true; m.className = 'gmsg'; m.textContent = 'Saving...';
+      try {
+        const r = await fetch(SB_URL + '/auth/v1/user', { method: 'PUT', headers: { apikey: SB_KEY, Authorization: 'Bearer ' + decodeURIComponent(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) });
+        if (!r.ok) { const j = await sbJson(r); throw new Error(sbErr(j)); }
+        m.className = 'gmsg ok'; m.textContent = 'Password changed. Opening the app...';
+        try { sbClear(); } catch (e) {}
+        setTimeout(() => location.replace(location.origin + location.pathname), 1200);
+      } catch (e) { m.className = 'gmsg err'; m.textContent = e.message; $('#gRGo').disabled = false; }
+    };
+  })();
   function leftText(ms) { const h = Math.floor(ms / 3600000); return h >= 48 ? Math.floor(h / 24) + 'd ' + (h % 24) + 'h' : h >= 1 ? h + 'h ' + Math.floor(ms % 3600000 / 60000) + 'm' : Math.max(1, Math.floor(ms / 60000)) + 'm'; }
   function planChip() {
     const c = $('#planChip'), m = AUTH.me; if (!AUTH.on || !m) { c.hidden = true; return; }

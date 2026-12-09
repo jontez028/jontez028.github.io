@@ -865,11 +865,18 @@ const makeEngine = function () {
 
   /* ---------- backtest (no lookahead) ---------- */
   function simulate(tf, i, sig) {
-    const bars = tf.bars, fi = i + 1;
-    if (fi >= bars.length) return null;
-    const fb = bars[fi];
-    if (!(fb.l <= sig.entry && sig.entry <= fb.h)) return null; // limit at signal close not touched
-    const side = sig.side, risk = sig.risk, entry = sig.entry;
+    const bars = tf.bars, side = sig.side, risk = sig.risk, entry = sig.entry; let fi = -1;
+    /* the entry is a limit order at the signal price. It waits (up to 24 candles) until the market touches it. It is void, and never a trade or a loss, if the candle opens past the stop
+       or if price reaches target 1 first (the move left without us). A newer signal replaces it (see backtest). */
+    const PEND = P.sp.pendBars || 24;
+    for (let j = i + 1; j <= i + PEND; j++) {
+      if (j >= bars.length) return { pending: { side: side, entry: entry, sl: sig.sl, tp: sig.tp, risk: risk, score: sig.score, reasons: sig.reasons, trigger: sig.trigger, strat: sig.strat, sigIdx: i, sigT: bars[i].t, grade: sig.grade, conf: sig.conf, tpNames: sig.tpNames, setupName: sig.setupName, blockers: sig.blockers } };
+      const b = bars[j];
+      if (side === 1 ? b.o <= sig.sl : b.o >= sig.sl) return null;
+      if (side === 1 ? b.l <= entry : b.h >= entry) { fi = j; break; }
+      if (side === 1 ? b.h >= sig.tp[0] : b.l <= sig.tp[0]) return null;
+    }
+    if (fi < 0) return null;
     let rem = 1, R = 0, stop = sig.sl, ev = [], hit = [false, false, false], exit = null;
     const MB0 = sig.maxBars || P.maxBars; const HOLD = 288; let MB = Math.max(MB0, HOLD); // a trade is never closed by a clock: it stays open until its stop or a target is hit (24h safety cap only)
     for (let j = fi; j < bars.length && j <= fi + MB; j++) {
@@ -903,7 +910,7 @@ const makeEngine = function () {
      (A full run over seven weeks takes about 1.5 seconds and used to freeze the page on every refresh.) */
   const BTMEMO = {};
   function backtest(tf) {
-    const out = [], bars = tf.bars, lossDay = {}; let i = 60;
+    const out = [], bars = tf.bars, lossDay = {}; let i = 60; tf._pend = null;
     let used = false; const key = P.spec && !(P.sp && P.sp.loseStop) && bars.length ? tf.m + '|' + S.baseMin + '|' + bars[0].t + '|' + S.warm + '|' + JSON.stringify(P) : null, memo = key && BTMEMO[key];
     if (memo && bars.length >= memo.n && Date.now() - memo.at < 1800e3) {
       const lim = memo.n - 300; let k = 0; while (k < memo.trades.length && memo.trades[k].exitIdx < lim) k++;
@@ -917,12 +924,16 @@ const makeEngine = function () {
       if (!sig) { i++; continue; }
       const tr = simulate(tf, i, sig);
       if (!tr) { i++; continue; }
+      if (tr.pending) { tf._pend = tr.pending; i++; continue; }
+      if (tr.fillIdx > i + 1) { let newer = false; for (let k = i + 1; k < tr.fillIdx && !newer; k++) if (evalSignal(tf, k, bars[k].end)) newer = true; if (newer) { i++; continue; } } /* a newer signal replaced this waiting order */
+      tf._pend = null;
       if (P.spec && P.sp.loseStop) { const dk = Math.floor(tf.bars[i].t / 86400); if (lossDay[dk] >= P.sp.loseStop) { i++; continue; } }
       out.push(tr); if (P.spec) { const dk = Math.floor(tr.sigT / 86400); lossDay[dk] = tr.R < 0 ? (lossDay[dk] || 0) + 1 : 0; } i = P.spec && tr.exitK !== 'TIME' ? tr.exitIdx : tr.exitIdx + 1; // after a stop or target exit, scan the very same candle again so a fresh setup is seen at once
     }
     if (key) BTMEMO[key] = { trades: out, n: bars.length, at: used ? memo.at : Date.now() };
     return out;
   }
+  function pendingAt(m) { trades(m); const t = S.tfs[m], p = t && t._pend; return p && p.sigIdx >= t.bars.length - 1 - (P.sp.pendBars || 24) ? p : null; }
   function trades(m) { return S.bt[m] || (S.bt[m] = backtest(S.tfs[m])); }
   function closedAt(m, cur) { return trades(m).filter(t => t.exitEnd <= cur); }
   function openAt(m, cur) { return trades(m).find(t => t.sigEnd <= cur && t.exitEnd > cur) || null; }
@@ -980,6 +991,6 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 export default makeEngine;

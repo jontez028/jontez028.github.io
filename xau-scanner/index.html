@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="1796853843">
+<meta name="build" content="1796854216">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2758,6 +2758,16 @@ if (typeof module !== 'undefined') module.exports = Engine;
   })();
   setTimeout(newsLoad, 1500); setInterval(newsLoad, 5 * 60e3); setInterval(newsRender, 1000);
   const sbErr = j => (j && (j.msg || j.error_description || j.message || j.error)) || 'Something went wrong. Try again.';
+  /* one active login per customer account: the newest sign-in wins, an older device is signed out (the admin is exempt on the server) */
+  const DEV = (() => { let d = ls.get('xau.dev'); if (!d || d.length < 8) { d = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2); ls.set('xau.dev', d); } return d; })();
+  async function claimSession() { try { await sbRpc('claim_session', { p_device: DEV, p_ua: navigator.userAgent }); } catch (e) {} }
+  async function sessionCheck() {
+    if (!AUTH.sess || !AUTH.on) return;
+    try {
+      const r = await sbRpc('check_session', { p_device: DEV }); if (!r.ok) return; const j = await sbJson(r);
+      if (j && j.ok === false) { AUTH.kicked = true; stopWatch(); closeWs(); sbClear(); AUTH.started = false; document.body.classList.add('client'); route(); gmsg('You were signed out because this account was opened on another device. Sign in again to use it here, which will sign the other device out.', 'err'); }
+    } catch (e) {}
+  }
   async function loadMe() {
     const r = await sbRpc('my_access'); const j = await sbJson(r);
     if (!r.ok) throw new Error(sbErr(j));
@@ -2822,7 +2832,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
         r = await fetch(SB_URL + '/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email, password: pw }) });
         j = await sbJson(r); if (!r.ok) throw new Error(/invalid login/i.test(sbErr(j)) ? 'Wrong email or password.' : sbErr(j));
       }
-      sbSet(j); $('#gPass').value = ''; await loadMe(); route();
+      sbSet(j); AUTH.kicked = false; $('#gPass').value = ''; await claimSession(); await loadMe(); route();
     } catch (e) { gmsg(e.message, 'err'); }
     finally { $('#gGo').disabled = false; }
   }
@@ -2904,12 +2914,13 @@ if (typeof module !== 'undefined') module.exports = Engine;
     if (!AUTH.on) { connectLive(); return; }
     (async () => {
       try { AUTH.sess = JSON.parse(ls.get(SKEY) || 'null'); } catch (e) { AUTH.sess = null; }
-      if (AUTH.sess) { try { await loadMe(); } catch (e) { if (!AUTH.sess) AUTH.me = null; } }
-      route();
+      if (AUTH.sess) { try { await loadMe(); } catch (e) { if (!AUTH.sess) AUTH.me = null; } await sessionCheck(); }
+      if (!AUTH.kicked) route();
     })();
     setInterval(saveSettings, 4000);
     setInterval(async () => { if (!AUTH.sess) return; try { await loadMe(); } catch (e) { return; } planChip(); if (!AUTH.ok) showLocked(); else if (!AUTH.started) route(); }, 180000);
     setInterval(planChip, 60000);
+    setInterval(sessionCheck, 60000);
   }
 
   /* journal + signal history */

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-10 tp-wick-fix, remove-unfilled">
+<meta name="build" content="12-10 update-fix">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -3194,7 +3194,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     b.textContent = 'A new version is ready. Tap to update.'; b.onclick = () => location.reload(); document.body.appendChild(b);
   }
   async function check() {
-    try { const r = await fetch(location.pathname + '?u=' + Date.now(), { cache: 'no-store' }); const t = await r.text(); const m = t.match(/<meta name="build" content="12-10 tp-wick-fix, remove-unfilled">/); if (m && m[1] !== mine) banner(); } catch (e) {}
+    try { const r = await fetch(location.pathname + '?u=' + Date.now(), { cache: 'no-store' }); const t = await r.text(); const m = t.match(/<meta name="build" content="([^"]*)">/); if (m && m[1] !== mine) banner(); } catch (e) {}
   }
   setInterval(check, 120000); setTimeout(check, 20000);
 })();

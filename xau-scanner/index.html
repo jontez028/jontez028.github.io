@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-10 update-fix">
+<meta name="build" content="12-10 excl-load">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2991,8 +2991,8 @@ if (typeof module !== 'undefined') module.exports = Engine;
     $('#hTable').innerHTML = '<tr>' + (adm ? '<th></th>' : '') + '<th>Posted (candle close)</th><th>Side</th><th>Strategy</th><th>Entry</th><th>Stop</th><th>TP1 / TP2 / TP3</th><th>Exit</th><th>R</th></tr>' + (open ? row(open, true) : '') + (rows.length ? rows.map(t => row(t, false)).join('') : '<tr><td colspan="9" class="mute">No closed signals on this timeframe in the loaded data.</td></tr>');
   }
   async function loadExcl() {
-    if (!AUTH.sess || !AUTH.on) return;
-    try { const r = await sbFetch('/rest/v1/signal_exclusions?select=key'); if (!r.ok) return; const j = await r.json(); Object.keys(E.EXCL).forEach(k => delete E.EXCL[k]); j.forEach(x => { E.EXCL[x.key] = 1; }); renderSnap(); st.dirty = true; if (!$('#mAcct').hidden) hRender(); } catch (e) {}
+    if (!AUTH.sess || !AUTH.on) { if ((loadExcl.n = (loadExcl.n || 0) + 1) < 40) setTimeout(loadExcl, 2000); return; }   // not signed in yet: try again shortly
+    try { const r = await sbFetch('/rest/v1/signal_exclusions?select=key'); if (!r.ok) { if ((loadExcl.n = (loadExcl.n || 0) + 1) < 40) setTimeout(loadExcl, 3000); return; } const j = await r.json(); Object.keys(E.EXCL).forEach(k => delete E.EXCL[k]); j.forEach(x => { E.EXCL[x.key] = 1; }); renderSnap(); st.dirty = true; try { renderSignal(); } catch (e) {} if (!$('#mAcct').hidden) hRender(); } catch (e) {}
   }
   async function exclSet(on) {
     const keys = [...document.querySelectorAll('#hTable [data-ex]:checked')].map(x => x.dataset.ex), m = $('#hMsg'); if (!keys.length) { m.textContent = 'Tick the signals first.'; return; }

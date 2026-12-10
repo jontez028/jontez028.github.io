@@ -900,7 +900,7 @@ const makeEngine = function () {
           const part = n < 2 ? 1 / 3 : rem, d = part * ((px - entry) * side / risk);
           R += d; rem -= part;
           ev.push({ j: j, end: bb.end, k: 'TP' + (n + 1), price: px, dR: d, rem: rem });
-          if (n === 0) { stop = entry; MB = Math.max(MB, HOLD); } if (n === 1) stop = sig.tp[0];
+          const MG = P.sp.mgmt; if (n === 0) { if (MG !== 'tp2be' && MG !== 'tp2lock') stop = entry; MB = Math.max(MB, HOLD); } if (n === 1) stop = MG === 'tp2be' ? entry : sig.tp[0];
         } else break;
       }
       if (rem <= 1e-9) { exit = j; break; }

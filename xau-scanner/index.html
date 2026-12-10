@@ -1395,7 +1395,7 @@ const makeEngine = function () {
       if (!sig) { i++; continue; }
       /* test mode: allow extra trades while an earlier one is still running (limits: how many at once, which direction, spacing) */
       let actN = 0; if (OV) { const act = out.filter(x => x.exitIdx > i); actN = act.length; const mode = P.sp.ovMode || 'any';
-        if (actN >= (P.sp.ovMax || 2) || (mode === 'opp' && act.some(x => x.side === sig.side)) || (mode === 'same' && act.some(x => x.side !== sig.side)) || (out.length && i - out[out.length - 1].sigIdx < (P.sp.ovGap || 6))) { i++; continue; } }
+        if (actN >= (P.sp.ovMax || 2) || (mode === 'free' && actN > 0 && !act.every(x => x.side === sig.side && (x.ev || []).some(e => e.k === 'TP2' && e.j <= i))) || (mode === 'opp' && act.some(x => x.side === sig.side)) || (mode === 'same' && act.some(x => x.side !== sig.side)) || (out.length && i - out[out.length - 1].sigIdx < (P.sp.ovGap || 6))) { i++; continue; } }
       const tr = simulate(tf, i, sig); if (tr) tr.ov = actN > 0;
       if (!tr) { i++; continue; }
       if (tr.pending) { tf._pend = tr.pending; i++; continue; }

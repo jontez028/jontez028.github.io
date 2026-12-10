@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-10 excl-load">
+<meta name="build" content="12-10 gold-news">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2144,8 +2144,10 @@ if (typeof module !== 'undefined') module.exports = Engine;
     cl.forEach(t => items.push('<b class="' + (t.side === 1 ? 'up' : 'dn') + '">' + (t.side === 1 ? 'BUY' : 'SELL') + ' ' + E.LABEL[m] + '</b> ' + dm(t.sigT + m * 60) + ' ' + hm(t.sigT + m * 60) + ' at ' + fmt(t.entry) + ' closed ' + t.exitK + ' <b class="' + (t.R > 0 ? 'up' : 'dn') + '">' + sgn(t.R) + 'R</b>'));
     if (isClosed()) items.unshift('<b class="gold">MARKET CLOSED</b> reopens ' + openLabel() + '. Showing the last session, no new signals until then.');
     if (!items.length) items.push('No signals yet on ' + E.LABEL[m] + '. The scanner is watching.');
-    const html = items.join('<i>|</i>');
-    if (html !== st.tickerKey) { st.tickerKey = html; $('#ticker').innerHTML = html; }
+    const isCl = document.body.classList.contains('client'), nw = newsItems();
+    const tagEl = document.querySelector('.newsbox .tag'); if (tagEl) tagEl.textContent = isCl ? 'Gold news' : 'Scanner log + news';
+    const html = (isCl && nw.length ? nw : items.concat(nw)).join('<i>|</i>');
+    if (html !== st.tickerKey) { st.tickerKey = html; const tk = $('#ticker'); tk.innerHTML = html; tk.style.animationDuration = Math.max(60, Math.round(html.replace(/<[^>]*>/g, '').length / 7)) + 's'; }
   }
 
   /* ---------- chart (TradingView light look: blue up, red down, session boxes) ---------- */
@@ -2736,6 +2738,30 @@ if (typeof module !== 'undefined') module.exports = Engine;
   const sbRpc = (name, args) => sbFetch('/rest/v1/rpc/' + name, { method: 'POST', body: JSON.stringify(args || {}) });
   async function sbJson(r) { const t = await r.text(); try { return t ? JSON.parse(t) : null; } catch (e) { return null; } }
 
+
+  /* ---------- gold news: headlines read by wording rules, plus what the next big release means ---------- */
+  const HEADS = { rows: [], at: 0 };
+  async function loadHeads() {
+    if (!AUTH.sess || !AUTH.on) return;
+    try { const r = await sbFetch('/rest/v1/gold_headlines?select=ts,title,source,bias,reason&ts=gte.' + new Date(Date.now() - 24 * 3600e3).toISOString() + '&order=ts.desc&limit=25'); if (!r.ok) return; const j = await r.json(); if (Array.isArray(j)) { HEADS.rows = j; HEADS.at = Date.now(); st.dirty = true; } } catch (e) {}
+  }
+  function evGuide(title) {
+    if (/unemployment|jobless|claims/i.test(title)) return 'higher than forecast: gold up, lower: gold down';
+    if (/fomc|fed |powell|rate|speaks|minutes/i.test(title)) return 'hawkish tone: gold down, dovish tone: gold up';
+    if (/cpi|ppi|pce|retail|core|payroll|non-?farm|employment|gdp|ism|pmi|durable|earnings/i.test(title)) return 'above forecast: dollar up, gold down; below forecast: gold up';
+    return 'stronger US data than forecast lowers gold, weaker raises it';
+  }
+  function newsItems() {
+    const out = [], now = Date.now(), H = HEADS.rows;
+    const nx = (NEWS.rows || []).map(e => Object.assign({ t: new Date(e.ts).getTime() }, e)).filter(e => e.impact === 'High' && e.t > now - 5 * 60e3)[0];
+    if (nx) { const mins = Math.round((nx.t - now) / 60000); out.push('<b class="gold">NEXT BIG NEWS</b> ' + esc(nx.title) + ' ' + hm(nx.t / 1000) + ' ' + TZ + (mins > 0 ? ' (in ' + (mins >= 120 ? Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm' : mins + 'm') + ')' : ' (now)') + (nx.forecast ? ', forecast ' + esc(nx.forecast) : '') + '. How it moves gold: ' + evGuide(nx.title) + '. Expect a fast spike, avoid new entries.'); }
+    if (H.length) {
+      const rec = H.filter(h => now - Date.parse(h.ts) < 8 * 3600e3), up = rec.filter(h => h.bias > 0).length, dn = rec.filter(h => h.bias < 0).length;
+      if (rec.length >= 4 && up !== dn) out.push('<b>HEADLINE TILT (last 8h)</b> <b class="' + (dn > up ? 'dn' : 'up') + '">' + (dn > up ? 'LEANING BEARISH' : 'LEANING BULLISH') + ' for gold</b> (' + up + ' bullish, ' + dn + ' bearish of ' + rec.length + ')');
+      H.slice(0, 14).forEach(h => { const b = h.bias, tg = b > 0 ? '<b class="up">&#9650; BULLISH</b>' : b < 0 ? '<b class="dn">&#9660; BEARISH</b>' : '<b>&#9679; NEUTRAL</b>'; out.push(tg + ' ' + hm(Date.parse(h.ts) / 1000) + ' ' + esc(h.title) + (h.source ? ' <span style="opacity:.6">(' + esc(h.source) + ')</span>' : '') + (h.reason ? ' <span style="opacity:.75">- ' + esc(h.reason) + '</span>' : '')); });
+    }
+    return out;
+  }
   /* ---------- Forex Factory news: countdown, warning banner, sound ---------- */
   const NEWS = { rows: [], at: 0, said: {} };
   async function newsLoad() {
@@ -3050,7 +3076,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
   const doOut = async () => { try { if (AUTH.sess) await sbFetch('/auth/v1/logout', { method: 'POST' }); } catch (e) {} stopWatch(); closeWs(); sbClear(); AUTH.started = false; $('#mAcct').hidden = true; $('#mAdmin').hidden = true; $('#planChip').hidden = true; $('#acctOpen').hidden = true; $('#adminOpen').hidden = true; $('#signOut').hidden = true; $('#phoneAlerts').hidden = true; if (AUTH.on) document.body.classList.add('client'); if (window.paClose) window.paClose(); setMode('in'); gate.show('forms'); };
   $('#signOut').onclick = doOut; $('#gOut').onclick = doOut;
   $('#gRecheck').onclick = async () => { $('#gLockStat').textContent = 'Checking...'; try { await loadMe(); if (AUTH.ok) route(); else { $('#gLockStat').textContent = 'Not active yet. The admin switches you on after checking the payment.'; planChip(); } } catch (e) { $('#gLockStat').textContent = e.message; } };
-  $('#acctOpen').onclick = openAcct; $('#tabJ').onclick = () => tabs('J'); $('#tabH').onclick = () => tabs('H'); $('#hTf').onchange = hRender; $('#hRemove').onclick = () => exclSet(true); $('#hRestore').onclick = () => exclSet(false); setInterval(loadExcl, 120000); setTimeout(loadExcl, 3500);
+  $('#acctOpen').onclick = openAcct; $('#tabJ').onclick = () => tabs('J'); $('#tabH').onclick = () => tabs('H'); $('#hTf').onchange = hRender; $('#hRemove').onclick = () => exclSet(true); $('#hRestore').onclick = () => exclSet(false); setInterval(loadExcl, 120000); setTimeout(loadExcl, 3500); setInterval(loadHeads, 300000); setTimeout(loadHeads, 4000); setTimeout(loadHeads, 12000);
   $('#jUse').onclick = jUseSignal; $('#jAdd').onclick = jAddRow;
   $('#jTable').addEventListener('change', e => { if (e.target.id === 'jAll') document.querySelectorAll('#jTable [data-jsel]').forEach(c => { c.checked = e.target.checked; }); });
   $('#jDelSel').onclick = async () => { const ids = [...document.querySelectorAll('#jTable [data-jsel]:checked')].map(c => c.dataset.jsel); if (!ids.length) { $('#jMsg').textContent = 'Tick the trades first.'; return; } if (!confirm('Delete ' + ids.length + ' trade(s)?')) return; await sbFetch('/rest/v1/journal?id=in.(' + ids.join(',') + ')', { method: 'DELETE' }); jLoad(); };

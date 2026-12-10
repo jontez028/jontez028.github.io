@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-10 news-admin">
+<meta name="build" content="12-10 v4-tp2-breakeven">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1003,7 +1003,7 @@ const makeEngine = function () {
      Stand-ins (the spec asks which indicators you use): green MA = 20 SMA, blue MA = 50 EMA, POC = most-traded $1 price band of the last 24h by time at price.
      Point values in the spec (20 stretch, 5-7 stops, ...) are scaled by ATR(14)/5 because the spec day had a 5m ATR of about 5. */
   P.spec = 1; P.entryTf = 5;
-  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60 };
+  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'tp2be' };
   const SESS = h => h < 7 ? 'Tokyo' : h < 13 ? 'London' : 'New York';
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
   function specLevels(tf, i) {
@@ -1332,6 +1332,8 @@ const makeEngine = function () {
   }
 
   /* ---------- backtest (no lookahead) ---------- */
+  /* where the stop goes after target n is hit. Default rule (v4): keep the original stop through TP1, move to entry after TP2. Older modes kept for testing. */
+  function nextStop(n, entry, tp, cur) { const MG = P.sp.mgmt; if (n === 0) return (MG === 'tp2be' || MG === 'tp2lock') ? cur : entry; if (n === 1) return MG === 'tp2be' ? entry : tp[0]; return cur; }
   function simulate(tf, i, sig) {
     const bars = tf.bars, side = sig.side, risk = sig.risk, entry = sig.entry; let fi = -1;
     /* the entry is a limit order at the signal price. It waits (up to 24 candles) until the market touches it. It is void, and never a trade or a loss, if the candle opens past the stop
@@ -1351,7 +1353,7 @@ const makeEngine = function () {
       const bb = bars[j];
       if (side === 1 ? bb.l <= stop : bb.h >= stop) {
         const d = rem * ((stop - entry) * side / risk);
-        R += d; ev.push({ j: j, end: bb.end, k: hit[1] ? 'STOP+1R' : hit[0] ? 'BE' : 'SL', price: stop, dR: d, rem: 0 });
+        R += d; ev.push({ j: j, end: bb.end, k: P.sp.mgmt === 'tp2be' ? (hit[1] ? 'STOP+BE' : 'SL') : hit[1] ? 'STOP+1R' : hit[0] ? 'BE' : 'SL', price: stop, dR: d, rem: 0 });
         rem = 0; exit = j; break;
       }
       for (let n = 0; n < 3; n++) {
@@ -1362,7 +1364,7 @@ const makeEngine = function () {
           const part = n < 2 ? 1 / 3 : rem, d = part * ((px - entry) * side / risk);
           R += d; rem -= part;
           ev.push({ j: j, end: bb.end, k: 'TP' + (n + 1), price: px, dR: d, rem: rem });
-          const MG = P.sp.mgmt; if (n === 0) { if (MG !== 'tp2be' && MG !== 'tp2lock') stop = entry; MB = Math.max(MB, HOLD); } if (n === 1) stop = MG === 'tp2be' ? entry : sig.tp[0];
+          stop = nextStop(n, entry, sig.tp, stop); if (n === 0) MB = Math.max(MB, HOLD);
         } else break;
       }
       if (rem <= 1e-9) { exit = j; break; }
@@ -1411,8 +1413,8 @@ const makeEngine = function () {
     for (const e of t.ev) {
       if (e.end > cur) break;
       R += e.dR; rem = e.rem;
-      if (e.k === 'TP1') { hit[0] = true; stop = t.entry; }
-      if (e.k === 'TP2') { hit[1] = true; stop = t.tp[0]; }
+      if (e.k === 'TP1') { hit[0] = true; stop = nextStop(0, t.entry, t.tp, stop); }
+      if (e.k === 'TP2') { hit[1] = true; stop = nextStop(1, t.entry, t.tp, stop); }
       if (e.k === 'TP3') hit[2] = true;
     }
     const px = price(), live = R + rem * ((px - t.entry) * t.side / t.risk), prov = [false, false, false];
@@ -1460,7 +1462,7 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 
 const Engine = makeEngine();
@@ -1932,7 +1934,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
       if (side === 1 ? b.l <= stop : b.h >= stop) { R += rem * ((stop - o.entry) * side / o.risk); rem = 0; stopped = true; break; }
       for (let n = 0; n < 3; n++) {
         if (hit[n]) continue;
-        if (side === 1 ? b.h >= o.tp[n] : b.l <= o.tp[n]) { hit[n] = true; const part = n < 2 ? 1 / 3 : rem; R += part * (n + 1); rem -= part; if (n === 0) stop = o.entry; if (n === 1) stop = o.tp[0]; } else break;
+        if (side === 1 ? b.h >= o.tp[n] : b.l <= o.tp[n]) { hit[n] = true; const part = n < 2 ? 1 / 3 : rem; R += part * (n + 1); rem -= part; stop = E.nextStop(n, o.entry, o.tp, stop); } else break;
       }
       if (rem <= 1e-9) break;
     }
@@ -1946,7 +1948,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     const j = E.lastDone(tf, cur), side = open.side, hit = s.hit.slice(); let stop = s.stop, rem = s.rem, R = s.R, stopped = false;
     // A target that was seen hit stays hit. The feed's candles can be a little lower than the price the trader sees, and the next refresh used to un-hit it.
     const hk = 'h2:' + SM() + ':' + open.sigT, mem = stickyHits[hk] || (stickyHits[hk] = loadSticky(hk));
-    for (let n = 0; n < 3; n++) if (mem[n] && !hit[n]) { hit[n] = true; const part = n < 2 ? 1 / 3 : rem; R += part * (n + 1); rem -= part; if (n === 0) stop = open.entry; if (n === 1) stop = open.tp[0]; }
+    for (let n = 0; n < 3; n++) if (mem[n] && !hit[n]) { hit[n] = true; const part = n < 2 ? 1 / 3 : rem; R += part * (n + 1); rem -= part; stop = E.nextStop(n, open.entry, open.tp, stop); }
     const fresh = [false, false, false];   // hits seen only inside the candle still forming: shown, but never remembered (a stray tick must not become permanent)
     for (let k = Math.max(j >= 0 ? tf.bars[j].end + 1 : 0, (open.sigEnd || 0) + 1); k < base.length; k++) {
       const b = base[k], lastBar = k === base.length - 1;
@@ -1955,7 +1957,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
         if (hit[n]) continue;
         if (side === 1 ? b.h >= open.tp[n] : b.l <= open.tp[n]) {
           hit[n] = true; if (lastBar && E.S.live) fresh[n] = true; const part = n < 2 ? 1 / 3 : rem; R += part * (n + 1); rem -= part;
-          if (n === 0) stop = open.entry; if (n === 1) stop = open.tp[0];
+          stop = E.nextStop(n, open.entry, open.tp, stop);
         } else break;
       }
       if (rem <= 1e-9) break;
@@ -1977,7 +1979,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     const lab = E.LABEL[SM()], side = open.side === 1 ? 'buy' : 'sell';
     let say, title, body;
     if (s.stopped && was < 10) { say = 'Stop loss hit on the gold ' + side; title = 'XAUUSD ' + side.toUpperCase() + ' ' + lab + ': STOP HIT'; body = 'Stop ' + s.stop.toFixed(2) + ' touched at ' + s.px.toFixed(2); }
-    else { const n = s.hit.filter(Boolean).length; say = 'Take profit ' + n + ' reached on the gold ' + side; title = 'XAUUSD ' + side.toUpperCase() + ' ' + lab + ': TP' + n + ' HIT'; body = 'TP' + n + ' ' + open.tp[n - 1].toFixed(2) + ', price ' + s.px.toFixed(2) + (n === 1 ? '. Stop moves to entry.' : n === 2 ? '. Stop moves to TP1.' : '. Trade complete.'); }
+    else { const n = s.hit.filter(Boolean).length; say = 'Take profit ' + n + ' reached on the gold ' + side; title = 'XAUUSD ' + side.toUpperCase() + ' ' + lab + ': TP' + n + ' HIT'; body = 'TP' + n + ' ' + open.tp[n - 1].toFixed(2) + ', price ' + s.px.toFixed(2) + (n === 1 ? '. Stop stays where it is until TP2.' : n === 2 ? '. Stop moves to entry.' : '. Trade complete.'); }
     beep((open.test ? 'Test. ' : '') + say);
     try { if (window.Notification && Notification.permission === 'granted') new Notification(title, { body: body }); } catch (e) {}
   }
@@ -2387,7 +2389,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
         const star = t.counter || t.lt ? '*' : ''; if (buy) pill('Buy' + star, x, Y(b.l) + 8, '#00bcd4', 1); else pill('Sell' + star, x, Y(b.h) - 8, '#e91e63', -1);
       }
       if (t.exitEnd <= cur && t.exitIdx >= first && t.exitIdx <= j) {
-        const x = X(t.exitIdx), y = Y(t.exitPx), lab = t.exitK === 'STOP+1R' ? 'TP1' : t.exitK === 'BE' ? 'BE' : t.exitK === 'TIME' ? 'T' : t.exitK, win = t.R > 0;
+        const x = X(t.exitIdx), y = Y(t.exitPx), lab = t.exitK === 'STOP+1R' ? 'TP1' : t.exitK === 'STOP+BE' ? 'TP2' : t.exitK === 'BE' ? 'BE' : t.exitK === 'TIME' ? 'T' : t.exitK, win = t.R > 0;
         g.fillStyle = win ? T.tp : T.sl; g.beginPath(); g.arc(x, y, 2.2, 0, 6.3); g.fill();
         g.fillStyle = T.axis; g.font = '700 9.5px "IBM Plex Sans", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(lab, x, y + (t.side === 1 ? -10 : 11));
       }
@@ -2538,7 +2540,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     return { t: t, mins: mins, ago: ago, verdict: verdict, cls: cls, html: newsRiskHtml(open, t) + '<div class="' + cls + '" style="margin:0 0 8px"><b class="num">Posted ' + hm(t) + ' ' + TZ + '</b> &middot; ' + ago + '<br>' + verdict + '</div>' };
   }
   function recent3() {
-    const m = SM(), cur = E.S.cursor, why = { 'TP3': 'TP3 hit, all targets', 'STOP+1R': 'TP2 hit, then stopped at TP1', 'BE': 'TP1 hit, then breakeven', 'SL': 'Stop loss hit', 'TIME': 'Closed by time' };
+    const m = SM(), cur = E.S.cursor, why = { 'TP3': 'TP3 hit, all targets', 'STOP+1R': 'TP2 hit, then stopped at TP1', 'STOP+BE': 'TP2 hit, then breakeven', 'BE': 'TP1 hit, then breakeven', 'SL': 'Stop loss hit', 'TIME': 'Closed by time' };
     const o = getOpen(m, cur), key = o && !o.early && !o.pending && !o.test ? o.sigT : null;
     const rows = E.closedAt(m, cur).filter(t => t.sigT !== key).slice(-3).reverse(); if (!rows.length) return '';
     return '<div class="note" style="margin:10px 0 0"><b>Last 3 signals</b></div><div class="tk" style="margin-top:6px">' + rows.map(t => '<div class="tkrow ' + (t.R > 0 ? 'tp done' : 'sl') + '" style="grid-template-columns:1fr auto"><span class="n">' + (t.side === 1 ? 'Buy' : 'Sell') + ' ' + fmt(t.entry) + ' <span class="mute">' + dm(t.sigT + m * 60) + ' ' + hm(t.sigT + m * 60) + '</span><br><span class="mute">' + esc(why[t.exitK] || t.exitK) + '</span></span><span class="d ' + (t.R > 0 ? 'up' : 'dn') + '">' + sgn(t.R) + 'R</span></div>').join('') + '</div>';
@@ -2566,7 +2568,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
         return '<div class="tkrow ' + (isSl ? 'sl' : isEn ? 'en' : 'tp' + (done ? ' done' : '')) + '"><span class="n">' + r[0] + (done ? ' &#10003;' : '') + '</span><span class="p">' + fmt(r[1]) + '</span><span class="d">' + (done ? 'HIT' : d) + '</span></div>';
       }).join('') + '</div>' +
         '<div class="score" style="margin:8px 0 2px"><span class="lbl">Score</span><div class="bar"><i style="width:' + open.score + '%"></i></div><span class="num">' + open.score + '</span></div>' +
-        (open.blockers && open.blockers.length ? '<div class="warn" style="margin:6px 0 0"><b>CAUTION</b>: ' + esc(open.blockers.join(', ')) + '. The setup is valid but a filter flags poor conditions. Smaller size or wait for a cleaner entry.</div>' : '') + smcNote(open) + (open.style ? '<div class="' + (open.style === 'SWING' ? 'note' : 'warn') + '" style="margin:6px 0 0"><b>' + open.style + '</b><span class="xtra">: ' + (open.style === 'SWING' ? 'strong higher-timeframe agreement and a far target. Hold for TP3. Move the stop to entry at TP1 and it stays open until TP3 or the stop.' : 'quick trade. Take profit at TP1 or TP2, stay alert and be ready to close if price stalls. After TP1 move the stop to entry.') + '</span></div>' : '') + (open.setupNo ? '<div class="note xtra" style="margin:6px 0 0"><b>' + esc(open.setupName || '') + '</b> &middot; ' + esc(open.state || '') + ' &middot; grade <b>' + esc(open.grade || '') + '</b> (' + open.conf + '/5 from 4H, 1H, 15m, level, candle)<br>Entry zone ' + fmt(open.zone.lo) + ' to ' + fmt(open.zone.hi) + ' &middot; ' + esc(open.pattern || '') + '<br>Cancel if a 5m candle closes ' + (open.side === 1 ? 'below ' : 'above ') + fmt(open.invalid) + ' &middot; Size ' + Math.round((open.sizeMul || 1) * 100) + '% of normal<br>Targets: ' + (open.tpNames || []).map(esc).join(' / ') + (open.blockers && open.blockers.length ? '<br>Filters active: ' + open.blockers.map(esc).join(', ') : '') + '</div>' : '') + 
+        (open.blockers && open.blockers.length ? '<div class="warn" style="margin:6px 0 0"><b>CAUTION</b>: ' + esc(open.blockers.join(', ')) + '. The setup is valid but a filter flags poor conditions. Smaller size or wait for a cleaner entry.</div>' : '') + smcNote(open) + (open.style ? '<div class="' + (open.style === 'SWING' ? 'note' : 'warn') + '" style="margin:6px 0 0"><b>' + open.style + '</b><span class="xtra">: ' + (open.style === 'SWING' ? 'strong higher-timeframe agreement and a far target. Hold for TP3. Keep the original stop until TP2, then move it to entry. It stays open until TP3 or the stop.' : 'quick trade. Take profit at TP1 or TP2, stay alert and be ready to close if price stalls. Keep the original stop. After TP2 move it to entry.') + '</span></div>' : '') + (open.setupNo ? '<div class="note xtra" style="margin:6px 0 0"><b>' + esc(open.setupName || '') + '</b> &middot; ' + esc(open.state || '') + ' &middot; grade <b>' + esc(open.grade || '') + '</b> (' + open.conf + '/5 from 4H, 1H, 15m, level, candle)<br>Entry zone ' + fmt(open.zone.lo) + ' to ' + fmt(open.zone.hi) + ' &middot; ' + esc(open.pattern || '') + '<br>Cancel if a 5m candle closes ' + (open.side === 1 ? 'below ' : 'above ') + fmt(open.invalid) + ' &middot; Size ' + Math.round((open.sizeMul || 1) * 100) + '% of normal<br>Targets: ' + (open.tpNames || []).map(esc).join(' / ') + (open.blockers && open.blockers.length ? '<br>Filters active: ' + open.blockers.map(esc).join(', ') : '') + '</div>' : '') + 
         (!open.early && !open.test ? '<div class="note" style="margin:6px 0 0"><b>CONFIRMED</b>' + (st.confirmed[SM() + ':' + open.sigT] ? ' (it was shown early, the candle closed and the setup passed)' : ': the candle closed and the setup passed') + '.</div>' : '') + (open.early ? '<div class="warn" style="margin:6px 0 0">' + (open.kept ? 'UNCONFIRMED IDEA, kept on screen. The candle closed without confirming it, but it stays here, with targets tracked, until its stop or TP3 is hit or 3 hours pass. It is not a confirmed setup.' : 'EARLY SIGNAL. The candle is still forming, so it can change before it closes. If it does not confirm it stays here marked unconfirmed until its stop or TP3 is hit.') + '</div>' : '') + (open.counter ? '<div class="warn" style="margin:6px 0 0">COUNTER-TREND (*). Goes against the bigger trend, so use a smaller size and respect the stop.</div>' : open.lt ? '<div class="warn" style="margin:6px 0 0">SHORT-TERM (*). Follows the lower timeframes while the bigger ones disagree. Smaller size.</div>' : '') + (open.test ? '<div class="warn" style="margin:6px 0 0">TEST SIGNAL. Made up at the current price. Press Test signal again to clear.</div>' : '') + (function () { const g = riskGuard(); return '<div class="' + (g.stop ? 'warn' : 'note') + ' xtra" style="margin:6px 0 0">' + g.text + '</div>'; })() + '<div class="note xtra" style="margin-top:4px" title="' + open.reasons.join('. ') + '">' + (open.conf != null ? '[' + open.conf + '/5] ' : '') + open.trigger + ' posted ' + hm(pi.t) + ' ' + TZ + '. Open <b class="num ' + (s.live >= 0 ? 'up' : 'dn') + '">' + (s.live >= 0 ? '+' : '') + s.live.toFixed(2) + 'R</b>, ' + Math.round(s.rem * 100) + '% running, risk $' + open.risk.toFixed(2) + '.</div>';
     } else {
       const bi = E.biasAt(cur, m), b = bi.bias, cl = E.closedAt(m, cur), last = cl[cl.length - 1];

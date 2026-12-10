@@ -541,7 +541,7 @@ const makeEngine = function () {
      Stand-ins (the spec asks which indicators you use): green MA = 20 SMA, blue MA = 50 EMA, POC = most-traded $1 price band of the last 24h by time at price.
      Point values in the spec (20 stretch, 5-7 stops, ...) are scaled by ATR(14)/5 because the spec day had a 5m ATR of about 5. */
   P.spec = 1; P.entryTf = 5;
-  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60 };
+  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'tp2be' };
   const SESS = h => h < 7 ? 'Tokyo' : h < 13 ? 'London' : 'New York';
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
   function specLevels(tf, i) {
@@ -870,6 +870,8 @@ const makeEngine = function () {
   }
 
   /* ---------- backtest (no lookahead) ---------- */
+  /* where the stop goes after target n is hit. Default rule (v4): keep the original stop through TP1, move to entry after TP2. Older modes kept for testing. */
+  function nextStop(n, entry, tp, cur) { const MG = P.sp.mgmt; if (n === 0) return (MG === 'tp2be' || MG === 'tp2lock') ? cur : entry; if (n === 1) return MG === 'tp2be' ? entry : tp[0]; return cur; }
   function simulate(tf, i, sig) {
     const bars = tf.bars, side = sig.side, risk = sig.risk, entry = sig.entry; let fi = -1;
     /* the entry is a limit order at the signal price. It waits (up to 24 candles) until the market touches it. It is void, and never a trade or a loss, if the candle opens past the stop
@@ -889,7 +891,7 @@ const makeEngine = function () {
       const bb = bars[j];
       if (side === 1 ? bb.l <= stop : bb.h >= stop) {
         const d = rem * ((stop - entry) * side / risk);
-        R += d; ev.push({ j: j, end: bb.end, k: hit[1] ? 'STOP+1R' : hit[0] ? 'BE' : 'SL', price: stop, dR: d, rem: 0 });
+        R += d; ev.push({ j: j, end: bb.end, k: P.sp.mgmt === 'tp2be' ? (hit[1] ? 'STOP+BE' : 'SL') : hit[1] ? 'STOP+1R' : hit[0] ? 'BE' : 'SL', price: stop, dR: d, rem: 0 });
         rem = 0; exit = j; break;
       }
       for (let n = 0; n < 3; n++) {
@@ -900,7 +902,7 @@ const makeEngine = function () {
           const part = n < 2 ? 1 / 3 : rem, d = part * ((px - entry) * side / risk);
           R += d; rem -= part;
           ev.push({ j: j, end: bb.end, k: 'TP' + (n + 1), price: px, dR: d, rem: rem });
-          const MG = P.sp.mgmt; if (n === 0) { if (MG !== 'tp2be' && MG !== 'tp2lock') stop = entry; MB = Math.max(MB, HOLD); } if (n === 1) stop = MG === 'tp2be' ? entry : sig.tp[0];
+          stop = nextStop(n, entry, sig.tp, stop); if (n === 0) MB = Math.max(MB, HOLD);
         } else break;
       }
       if (rem <= 1e-9) { exit = j; break; }
@@ -949,8 +951,8 @@ const makeEngine = function () {
     for (const e of t.ev) {
       if (e.end > cur) break;
       R += e.dR; rem = e.rem;
-      if (e.k === 'TP1') { hit[0] = true; stop = t.entry; }
-      if (e.k === 'TP2') { hit[1] = true; stop = t.tp[0]; }
+      if (e.k === 'TP1') { hit[0] = true; stop = nextStop(0, t.entry, t.tp, stop); }
+      if (e.k === 'TP2') { hit[1] = true; stop = nextStop(1, t.entry, t.tp, stop); }
       if (e.k === 'TP3') hit[2] = true;
     }
     const px = price(), live = R + rem * ((px - t.entry) * t.side / t.risk), prov = [false, false, false];
@@ -998,6 +1000,6 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 export default makeEngine;

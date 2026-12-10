@@ -1382,7 +1382,7 @@ const makeEngine = function () {
   const BTMEMO = {};
   function backtest(tf) {
     const out = [], bars = tf.bars, lossDay = {}; let i = 60; tf._pend = null;
-    let used = false; const key = P.spec && !(P.sp && P.sp.loseStop) && bars.length ? tf.m + '|' + S.baseMin + '|' + bars[0].t + '|' + S.warm + '|' + JSON.stringify(P) : null, memo = key && BTMEMO[key];
+    const OV = !!(P.sp && P.sp.overlap); let used = false; const key = P.spec && !OV && !(P.sp && P.sp.loseStop) && bars.length ? tf.m + '|' + S.baseMin + '|' + bars[0].t + '|' + S.warm + '|' + JSON.stringify(P) : null, memo = key && BTMEMO[key];
     if (memo && bars.length >= memo.n && Date.now() - memo.at < 1800e3) {
       const lim = memo.n - 300; let k = 0; while (k < memo.trades.length && memo.trades[k].exitIdx < lim) k++;
       if (k > 0) { used = true; for (let q = 0; q < k; q++) out.push(memo.trades[q]); const lt = out[k - 1]; i = Math.max(60, P.spec && lt.exitK !== 'TIME' ? lt.exitIdx : lt.exitIdx + 1); }
@@ -1393,13 +1393,16 @@ const makeEngine = function () {
       if (cur < S.warm) { i++; continue; }
       const sig = evalSignal(tf, i, cur);
       if (!sig) { i++; continue; }
-      const tr = simulate(tf, i, sig);
+      /* test mode: allow extra trades while an earlier one is still running (limits: how many at once, which direction, spacing) */
+      let actN = 0; if (OV) { const act = out.filter(x => x.exitIdx > i); actN = act.length; const mode = P.sp.ovMode || 'any';
+        if (actN >= (P.sp.ovMax || 2) || (mode === 'opp' && act.some(x => x.side === sig.side)) || (mode === 'same' && act.some(x => x.side !== sig.side)) || (out.length && i - out[out.length - 1].sigIdx < (P.sp.ovGap || 6))) { i++; continue; } }
+      const tr = simulate(tf, i, sig); if (tr) tr.ov = actN > 0;
       if (!tr) { i++; continue; }
       if (tr.pending) { tf._pend = tr.pending; i++; continue; }
       if (tr.fillIdx > i + 1) { let newer = false; for (let k = i + 1; k < tr.fillIdx && !newer; k++) if (evalSignal(tf, k, bars[k].end)) newer = true; if (newer) { i++; continue; } } /* a newer signal replaced this waiting order */
       tf._pend = null;
       if (P.spec && P.sp.loseStop) { const dk = Math.floor(tf.bars[i].t / 86400); if (lossDay[dk] >= P.sp.loseStop) { i++; continue; } }
-      out.push(tr); if (P.spec) { const dk = Math.floor(tr.sigT / 86400); lossDay[dk] = tr.R < 0 ? (lossDay[dk] || 0) + 1 : 0; } i = P.spec && tr.exitK !== 'TIME' ? tr.exitIdx : tr.exitIdx + 1; // after a stop or target exit, scan the very same candle again so a fresh setup is seen at once
+      out.push(tr); if (P.spec) { const dk = Math.floor(tr.sigT / 86400); lossDay[dk] = tr.R < 0 ? (lossDay[dk] || 0) + 1 : 0; } if (OV) { i++; continue; } i = P.spec && tr.exitK !== 'TIME' ? tr.exitIdx : tr.exitIdx + 1; // after a stop or target exit, scan the very same candle again so a fresh setup is seen at once
     }
     if (key) BTMEMO[key] = { trades: out, n: bars.length, at: used ? memo.at : Date.now() };
     return out;

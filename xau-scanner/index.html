@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="1796866966">
+<meta name="build" content="1796867284">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1001,7 +1001,7 @@ const makeEngine = function () {
      Stand-ins (the spec asks which indicators you use): green MA = 20 SMA, blue MA = 50 EMA, POC = most-traded $1 price band of the last 24h by time at price.
      Point values in the spec (20 stretch, 5-7 stops, ...) are scaled by ATR(14)/5 because the spec day had a 5m ATR of about 5. */
   P.spec = 1; P.entryTf = 5;
-  P.sp = { vwMin: 12, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60 };
+  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60 };
   const SESS = h => h < 7 ? 'Tokyo' : h < 13 ? 'London' : 'New York';
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
   function specLevels(tf, i) {
@@ -1263,10 +1263,16 @@ const makeEngine = function () {
      Session VWAP anchored at 00:00 UTC, bands at 1 standard deviation of the typical price. The feed carries no traded volume, so each candle counts
      equally (the MT5 bot uses tick volume). 84-day test: vw1 about break-even, vw2 and vw3 lost money. On for testing, at the user's request. */
   function vwBuild(tf) {
-    if (tf._vw && tf._vw.n === tf.bars.length) return tf._vw;
-    const b = tf.bars, n = b.length, m = new Array(n), d = new Array(n), c = new Array(n); let day = -1, sp = 0, sp2 = 0, k = 0;
-    for (let i = 0; i < n; i++) { const dd = Math.floor(b[i].t / 86400); if (dd !== day) { day = dd; sp = 0; sp2 = 0; k = 0; } const p = (b[i].h + b[i].l + b[i].c) / 3; sp += p; sp2 += p * p; k++; const mm = sp / k; m[i] = mm; d[i] = Math.sqrt(Math.max(0, sp2 / k - mm * mm)); c[i] = k; }
-    return (tf._vw = { n: n, m: m, d: d, c: c });
+    if (tf._vw && tf._vw.n === tf.bars.length && tf._vw.carry === (P.sp.vwCarry !== false)) return tf._vw;
+    /* session VWAP anchored at 00:00 UTC. In the first 3 hours of the day it also uses the previous trading day's candles, so signals can fire from the open instead of waiting for the new session to fill (the bands switch to today only once it has 36 candles) */
+    const carry = P.sp.vwCarry !== false, b = tf.bars, n = b.length, m = new Array(n), d = new Array(n), c = new Array(n); let day = -1, sp = 0, sp2 = 0, k = 0, ps = 0, ps2 = 0, pk = 0;
+    for (let i = 0; i < n; i++) {
+      const dd = Math.floor(b[i].t / 86400); if (dd !== day) { day = dd; ps = sp; ps2 = sp2; pk = k; sp = 0; sp2 = 0; k = 0; }
+      const p = (b[i].h + b[i].l + b[i].c) / 3; sp += p; sp2 += p * p; k++;
+      const useP = carry && k < 36 && pk >= 36, S1 = useP ? sp + ps : sp, S2 = useP ? sp2 + ps2 : sp2, K = useP ? k + pk : k, mm = S1 / K;
+      m[i] = mm; d[i] = Math.sqrt(Math.max(0, S2 / K - mm * mm)); c[i] = K;
+    }
+    return (tf._vw = { n: n, carry: carry, m: m, d: d, c: c });
   }
   function obTarget(side, entry, tEnd, minD, maxD) { /* distance from entry to the near edge of the closest unmitigated 1H swing zone: supply above for buys, demand below for sells */
     const t60 = S.tfs[60]; if (!t60) return 0; const b = t60.bars; let j = b.length - 1; while (j > 4 && b[j].t + 3600 > tEnd) j--; let best = 0;

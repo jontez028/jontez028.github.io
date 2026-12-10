@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="1796867284">
+<meta name="build" content="1796867961">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1915,10 +1915,17 @@ if (typeof module !== 'undefined') module.exports = Engine;
   // How far an early (not yet confirmed) idea has played out since its candle started: targets hit, or stopped.
   function earlyProgress(o, t0) {
     const base = E.S.base, side = o.side; let stop = o.sl, rem = 1, R = 0, stopped = false; const hit = [false, false, false];
-    for (let k = base.length - 1; k >= 0 && base[k].t >= t0; k--) { /* find start */ var from = k; }
-    if (typeof from === 'undefined') from = base.length - 1;
+    for (let k = base.length - 1; k >= 0 && base[k].t > t0; k--) { /* first candle after the signal candle */ var from = k; }
+    if (typeof from === 'undefined') from = base.length;
+    let filled = false;
     for (let k = from; k < base.length; k++) {
       const b = base[k];
+      /* the entry is a limit order: nothing happens until price touches it. It is void if a candle opens past the stop or price reaches target 1 first */
+      if (!filled) {
+        if (side === 1 ? b.o <= o.sl : b.o >= o.sl) return { R: 0, rem: 1, hit: hit, stop: o.sl, stopped: false, done: false, waiting: true };
+        if (side === 1 ? b.l <= o.entry : b.h >= o.entry) filled = true;
+        else { if (side === 1 ? b.h >= o.tp[0] : b.l <= o.tp[0]) return { R: 0, rem: 1, hit: hit, stop: o.sl, stopped: false, done: false, waiting: true }; continue; }
+      }
       if (side === 1 ? b.l <= stop : b.h >= stop) { R += rem * ((stop - o.entry) * side / o.risk); rem = 0; stopped = true; break; }
       for (let n = 0; n < 3; n++) {
         if (hit[n]) continue;

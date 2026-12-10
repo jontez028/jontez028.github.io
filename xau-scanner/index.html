@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-10 v4-tp2-breakeven">
+<meta name="build" content="12-10 news-plan">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2770,6 +2770,21 @@ if (typeof module !== 'undefined') module.exports = Engine;
   }
   /* ---------- Forex Factory news: countdown, warning banner, sound ---------- */
   const NEWS = { rows: [], at: 0, said: {} };
+  /* what a release usually does to gold, and a plan for the spike. The actual figure decides; this is a scenario guide, not a forecast. */
+  function newsRead(e) {
+    const t = e.title || '', num = x => { const m = String(x == null ? '' : x).replace(/,/g, '').match(/-?\d+(\.\d+)?/); return m ? +m[0] : null; };
+    let kind = 'data', up = 'below forecast: gold up', dn = 'above forecast: gold down';
+    if (/unemployment rate|jobless|claims/i.test(t)) { kind = 'jobs-weak'; up = 'above forecast (weaker jobs): gold up'; dn = 'below forecast (stronger jobs): gold down'; }
+    else if (/cpi|ppi|pce|inflation/i.test(t)) kind = 'inflation';
+    else if (/non-?farm|nfp|employment change|payroll|adp|average hourly|jolts/i.test(t)) kind = 'jobs';
+    else if (/fomc|fed |powell|interest rate|rate statement|minutes|speaks/i.test(t)) { kind = 'fed'; up = 'dovish tone: gold up'; dn = 'hawkish tone: gold down'; }
+    const f = num(e.forecast), p = num(e.previous); let ctx = '';
+    if (f != null && p != null && kind !== 'fed') ctx = f === p ? ' Forecast equals the last reading, so any surprise moves it.' : (f > p) === (kind !== 'jobs-weak') ? ' The market already expects a firmer reading (' + e.forecast + ' vs ' + e.previous + '), so a beat is the bigger risk for gold.' : ' The market expects a softer reading (' + e.forecast + ' vs ' + e.previous + '), so a miss is the bigger risk for gold.';
+    const rows = HEADS.rows.filter(h => Date.now() - Date.parse(h.ts) < 8 * 3600e3), tilt = rows.reduce((q, h) => q + Math.sign(h.bias), 0);
+    const lean = rows.length >= 4 && tilt !== 0 ? ' Headlines lean ' + (tilt < 0 ? 'bearish' : 'bullish') + ' for gold right now.' : '';
+    return 'HIGH RISK. ' + dn + '; ' + up + '. In line with forecast: choppy both ways.' + ctx + lean + ' Expect a 20 to 40 point spike in the first candles, often both ways before the real move.';
+  }
+
   async function newsLoad() {
     try {
       const from = new Date(Date.now() - 3600e3).toISOString(), to = new Date(Date.now() + 7 * 86400e3).toISOString();
@@ -2794,11 +2809,11 @@ if (typeof module !== 'undefined') module.exports = Engine;
     if (nx) {
       const d = nx.t - now;
       if (d <= 0) { cls = 'warn'; top = '<b>NEWS NOW</b>: ' + esc(nx.title) + '. Expect a spike. Stay out until the first 5 minutes pass.'; }
-      else if (d <= 30 * 60e3) { cls = 'warn'; top = '<b>NEWS IN ' + cd(d) + '</b>: ' + esc(nx.title) + ' at ' + nt(nx.t) + '. Avoid new entries and protect open trades.'; }
+      else if (d <= 30 * 60e3) { cls = 'warn'; top = '<b>HIGH RISK NEWS IN ' + cd(d) + '</b>: ' + esc(nx.title) + ' at ' + nt(nx.t) + '. <b>Close or take profit on open trades now</b> and make no new entries until 15 minutes after. <span style="opacity:.85">' + esc(newsRead(nx)) + '</span>'; }
       else top = 'Next high impact news in <b>' + cd(d) + '</b>: ' + esc(nx.title) + ' at ' + nt(nx.t) + ' (' + TZ + ').';
       [30, 15, 5].forEach(w => { const k = nx.id + w; if (d > 0 && d <= w * 60e3 && !NEWS.said[k] && NEWS.at) { NEWS.said[k] = 1; if (st.alerts) beep('News in ' + w + ' minutes. ' + nx.title); } });
     } else top = 'No high impact USD news ahead this week.';
-    const kd = x => new Date(x).toLocaleDateString('en-GB', { timeZone: 'Africa/Nairobi' }), dn = kd(now), rows = list.slice(0, 8).map(e => '<tr><td>' + (kd(e.t) === dn ? 'Today' : new Date(e.t).toLocaleDateString('en-GB', { timeZone: 'Africa/Nairobi', weekday: 'short' })) + ' ' + nt(e.t) + '</td><td><b class="' + (e.impact === 'High' ? 'dn' : 'gold') + '">' + e.impact + '</b></td><td>' + esc(e.title) + '</td><td>' + esc(e.forecast || '') + '</td><td>' + esc(e.previous || '') + '</td></tr>').join('');
+    const kd = x => new Date(x).toLocaleDateString('en-GB', { timeZone: 'Africa/Nairobi' }), dn = kd(now), rows = list.slice(0, 10).map(e => '<tr><td>' + (kd(e.t) === dn ? 'Today' : new Date(e.t).toLocaleDateString('en-GB', { timeZone: 'Africa/Nairobi', weekday: 'short' })) + ' ' + nt(e.t) + '</td><td><b class="' + (e.impact === 'High' ? 'dn' : 'gold') + '">' + e.impact + '</b></td><td>' + esc(e.title) + (e.impact === 'High' ? ' <b class="dn">HIGH RISK</b><div style="font-size:11px;opacity:.8;max-width:420px;white-space:normal">' + esc(newsRead(e)) + '</div>' : '') + '</td><td>' + esc(e.forecast || '') + '</td><td>' + esc(e.previous || '') + '</td></tr>').join('');
     put('<div class="' + cls + '" style="margin:0 0 4px">' + top + '</div>', '<details><summary class="lbl" style="cursor:pointer">Upcoming USD news (Forex Factory)</summary><div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:12px"><tr><th>Time (' + TZ + ')</th><th>Impact</th><th>Event</th><th>Forecast</th><th>Previous</th></tr>' + rows + '</table></div></details>');
   }
   smcBuildUi();

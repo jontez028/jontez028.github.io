@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-10 gold-news">
+<meta name="build" content="12-10 news-admin">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2144,9 +2144,9 @@ if (typeof module !== 'undefined') module.exports = Engine;
     cl.forEach(t => items.push('<b class="' + (t.side === 1 ? 'up' : 'dn') + '">' + (t.side === 1 ? 'BUY' : 'SELL') + ' ' + E.LABEL[m] + '</b> ' + dm(t.sigT + m * 60) + ' ' + hm(t.sigT + m * 60) + ' at ' + fmt(t.entry) + ' closed ' + t.exitK + ' <b class="' + (t.R > 0 ? 'up' : 'dn') + '">' + sgn(t.R) + 'R</b>'));
     if (isClosed()) items.unshift('<b class="gold">MARKET CLOSED</b> reopens ' + openLabel() + '. Showing the last session, no new signals until then.');
     if (!items.length) items.push('No signals yet on ' + E.LABEL[m] + '. The scanner is watching.');
-    const isCl = document.body.classList.contains('client'), nw = newsItems();
-    const tagEl = document.querySelector('.newsbox .tag'); if (tagEl) tagEl.textContent = isCl ? 'Gold news' : 'Scanner log + news';
-    const html = (isCl && nw.length ? nw : items.concat(nw)).join('<i>|</i>');
+    const nw = newsItems();
+    const tagEl = document.querySelector('.newsbox .tag'); if (tagEl) tagEl.textContent = 'Gold news';
+    const html = (nw.length ? nw : items).join('<i>|</i>');
     if (html !== st.tickerKey) { st.tickerKey = html; const tk = $('#ticker'); tk.innerHTML = html; tk.style.animationDuration = Math.max(60, Math.round(html.replace(/<[^>]*>/g, '').length / 7)) + 's'; }
   }
 

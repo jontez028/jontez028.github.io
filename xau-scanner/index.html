@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="1796868377">
+<meta name="build" content="12-10 tp-wick-fix, remove-unfilled">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -403,10 +403,12 @@ body.client #testSig, body.client #btOpen2, body.client #snapCard, body.client #
           <label><span>Note</span><input id="jNote" placeholder="optional"></label>
         </div>
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><button class="btn gold" id="jUse" type="button">Use current signal</button><button class="btn solid" id="jAdd" type="button">Add trade</button><span class="lbl" id="jMsg" style="text-transform:none;letter-spacing:0;font-size:12px"></span></div>
+        <div style="margin-bottom:8px"><button class="btn tiny" id="jDelSel" type="button">Delete ticked</button></div>
         <div class="tblwrap"><table class="t" id="jTable"></table></div>
       </div>
       <div id="paneH" hidden>
         <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><span class="lbl">Timeframe</span><select id="hTf" style="background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:5px 8px;font:500 12px var(--f-mono)"></select><span class="lbl" style="text-transform:none;letter-spacing:0;font-size:12px">Every signal the scanner would have fired on closed candles, newest first, costs included.</span></div>
+        <div id="hAct" style="display:none;gap:8px;align-items:center;margin-bottom:8px"><button class="btn tiny" id="hRemove" type="button">Remove ticked (not triggered)</button><button class="btn tiny" id="hRestore" type="button">Restore ticked</button><span class="mute" id="hMsg" style="font-size:12px"></span></div>
         <div class="tblwrap"><table class="t" id="hTable"></table></div>
       </div>
     </div>
@@ -1401,7 +1403,8 @@ const makeEngine = function () {
   }
   function pendingAt(m) { trades(m); const t = S.tfs[m], p = t && t._pend; return p && p.sigIdx >= t.bars.length - 1 - (P.sp.pendBars || 24) ? p : null; }
   function trades(m) { return S.bt[m] || (S.bt[m] = backtest(S.tfs[m])); }
-  function closedAt(m, cur) { return trades(m).filter(t => t.exitEnd <= cur); }
+  const EXCL = {};
+  function closedAt(m, cur, all) { return trades(m).filter(t => t.exitEnd <= cur && (all || !EXCL[t.sigT + '-' + t.strat])); }
   function openAt(m, cur) { return trades(m).find(t => t.sigEnd <= cur && t.exitEnd > cur) || null; }
   function statusAt(t, cur) {
     let R = -t.costR, rem = 1; const hit = [false, false, false]; let stop = t.sl;
@@ -1457,7 +1460,7 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 
 const Engine = makeEngine();
@@ -1942,22 +1945,23 @@ if (typeof module !== 'undefined') module.exports = Engine;
     const s = E.statusAt(open, cur), tf = E.S.tfs[SM()], base = E.S.base; if (!tf) return s;
     const j = E.lastDone(tf, cur), side = open.side, hit = s.hit.slice(); let stop = s.stop, rem = s.rem, R = s.R, stopped = false;
     // A target that was seen hit stays hit. The feed's candles can be a little lower than the price the trader sees, and the next refresh used to un-hit it.
-    const hk = 'h:' + SM() + ':' + open.sigT, mem = stickyHits[hk] || (stickyHits[hk] = loadSticky(hk));
+    const hk = 'h2:' + SM() + ':' + open.sigT, mem = stickyHits[hk] || (stickyHits[hk] = loadSticky(hk));
     for (let n = 0; n < 3; n++) if (mem[n] && !hit[n]) { hit[n] = true; const part = n < 2 ? 1 / 3 : rem; R += part * (n + 1); rem -= part; if (n === 0) stop = open.entry; if (n === 1) stop = open.tp[0]; }
+    const fresh = [false, false, false];   // hits seen only inside the candle still forming: shown, but never remembered (a stray tick must not become permanent)
     for (let k = Math.max(j >= 0 ? tf.bars[j].end + 1 : 0, (open.sigEnd || 0) + 1); k < base.length; k++) {
-      const b = base[k];
+      const b = base[k], lastBar = k === base.length - 1;
       if (side === 1 ? b.l <= stop : b.h >= stop) { R += rem * ((stop - open.entry) * side / open.risk); rem = 0; stopped = true; break; }
       for (let n = 0; n < 3; n++) {
         if (hit[n]) continue;
         if (side === 1 ? b.h >= open.tp[n] : b.l <= open.tp[n]) {
-          hit[n] = true; const part = n < 2 ? 1 / 3 : rem; R += part * (n + 1); rem -= part;
+          hit[n] = true; if (lastBar && E.S.live) fresh[n] = true; const part = n < 2 ? 1 / 3 : rem; R += part * (n + 1); rem -= part;
           if (n === 0) stop = open.entry; if (n === 1) stop = open.tp[0];
         } else break;
       }
       if (rem <= 1e-9) break;
     }
     const px = E.price();
-    if (!open.test && hit.some((h, n) => h && !mem[n])) { hit.forEach((h, n) => { if (h) mem[n] = true; }); saveSticky(hk, mem); }
+    if (!open.test && hit.some((h, n) => h && !mem[n] && !fresh[n])) { hit.forEach((h, n) => { if (h && !fresh[n]) mem[n] = true; }); saveSticky(hk, mem); }
     return { R: R, rem: rem, hit: hit, stop: stop, stopped: stopped, live: R + rem * ((px - open.entry) * side / open.risk), px: px };
   }
   const stickyHits = {};
@@ -2598,10 +2602,10 @@ if (typeof module !== 'undefined') module.exports = Engine;
   let LEDGER = null;
   async function loadLedger() {
     if (!AUTH.sess || !AUTH.on) return;
-    try { const r = await sbFetch('/rest/v1/bot_signals?select=r,exit_kind,filled,engine_version,sig_t&engine_version=not.is.null&status=eq.closed&order=sig_t.desc&limit=1000'); if (!r.ok) return; LEDGER = await r.json(); renderSnap(); } catch (e) {}
+    try { const r = await sbFetch('/rest/v1/bot_signals?select=key,r,exit_kind,filled,engine_version,sig_t&engine_version=not.is.null&status=eq.closed&order=sig_t.desc&limit=1000'); if (!r.ok) return; LEDGER = await r.json(); renderSnap(); } catch (e) {}
   }
   function ledgerHtml() {
-    if (!LEDGER) return ''; const f = LEDGER.filter(x => x.filled === true), v = LEDGER.filter(x => x.filled === false).length; if (!f.length && !v) return '';
+    if (!LEDGER) return ''; const LG = LEDGER.filter(x => !E.EXCL[String(x.key || '').replace(/^5-/, '')]), f = LG.filter(x => x.filled === true), v = LG.filter(x => x.filled === false).length; if (!f.length && !v) return '';
     const ver = {}; f.forEach(x => { const o = ver[x.engine_version] = ver[x.engine_version] || { n: 0, w: 0, R: 0 }; o.n++; o.R += +x.r; if (+x.r > 0) o.w++; });
     const rows = Object.keys(ver).sort().reverse().map(k => { const o = ver[k]; return '<div><span class="lbl">' + esc(k) + '</span><div class="v ' + (o.R >= 0 ? 'up' : 'dn') + '">' + Math.round(o.w / o.n * 100) + '% | ' + sgn(o.R) + 'R | ' + o.n + ' trades</div></div>'; }).join('');
     return '<div style="grid-column:1/-1;border-top:1px solid var(--line,#2a3340);padding-top:8px;margin-top:2px"><span class="lbl">Live record (written by the server, never recomputed)</span></div>' + (rows || '<div style="grid-column:1/-1"><span class="lbl">No finished trades yet</span></div>') + (v ? '<div style="grid-column:1/-1"><span class="lbl">Orders that never filled (not losses): ' + v + '</span></div>' : '');
@@ -2961,7 +2965,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
   }
   function jRender() {
     jStats();
-    $('#jTable').innerHTML = '<tr><th>Opened</th><th>TF</th><th>Side</th><th>Strategy</th><th>Entry</th><th>Stop</th><th>Exit</th><th>R</th><th>Note</th><th></th></tr>' + (jRows.length ? jRows.map(r => { const R = rOf(r); return '<tr><td>' + esc(stampL(Date.parse(r.opened_at) / 1000)) + '</td><td>' + esc(r.tf || '') + '</td><td class="' + (r.side === 'buy' ? 'up' : 'dn') + '">' + esc(r.side) + '</td><td>' + esc(r.strat || '') + '</td><td>' + (r.entry == null ? '' : fmt(+r.entry)) + '</td><td>' + (r.sl == null ? '' : fmt(+r.sl)) + '</td><td>' + (r.exit_price == null ? 'open' : fmt(+r.exit_price)) + '</td><td class="' + (R === null ? '' : R >= 0 ? 'up' : 'dn') + '">' + (R === null ? '' : sgn(R)) + '</td><td>' + esc(r.note || '') + '</td><td><button class="btn tiny" data-del="' + r.id + '" type="button">Delete</button></td></tr>'; }).join('') : '<tr><td colspan="10" class="mute">No trades logged yet.</td></tr>');
+    $('#jTable').innerHTML = '<tr><th><input type="checkbox" id="jAll" title="Tick all"></th><th>Opened</th><th>TF</th><th>Side</th><th>Strategy</th><th>Entry</th><th>Stop</th><th>Exit</th><th>R</th><th>Note</th><th></th></tr>' + (jRows.length ? jRows.map(r => { const R = rOf(r); return '<tr><td><input type="checkbox" data-jsel="' + r.id + '"></td><td>' + esc(stampL(Date.parse(r.opened_at) / 1000)) + '</td><td>' + esc(r.tf || '') + '</td><td class="' + (r.side === 'buy' ? 'up' : 'dn') + '">' + esc(r.side) + '</td><td>' + esc(r.strat || '') + '</td><td>' + (r.entry == null ? '' : fmt(+r.entry)) + '</td><td>' + (r.sl == null ? '' : fmt(+r.sl)) + '</td><td>' + (r.exit_price == null ? 'open' : fmt(+r.exit_price)) + '</td><td class="' + (R === null ? '' : R >= 0 ? 'up' : 'dn') + '">' + (R === null ? '' : sgn(R)) + '</td><td>' + esc(r.note || '') + '</td><td><button class="btn tiny" data-del="' + r.id + '" type="button">Delete</button></td></tr>'; }).join('') : '<tr><td colspan="11" class="mute">No trades logged yet.</td></tr>');
   }
   async function jLoad() {
     try { const r = await sbFetch('/rest/v1/journal?select=*&order=opened_at.desc&limit=300'), j = await sbJson(r); jRows = r.ok && j ? j : []; } catch (e) { jRows = []; }
@@ -2981,9 +2985,22 @@ if (typeof module !== 'undefined') module.exports = Engine;
     $('#jSide').value = o.side === 1 ? 'buy' : 'sell'; $('#jTf').value = String(SM()); $('#jStrat').value = o.strat || o.trigger || ''; $('#jEntry').value = (+o.entry).toFixed(2); $('#jSl').value = (+o.sl).toFixed(2); m.textContent = 'Filled from the current signal. Add the exit price when you close the trade.';
   }
   function hRender() {
-    const cl = document.body.classList.contains('client'), m = cl ? 5 : +$('#hTf').value, open = E.openAt(m, E.S.cursor), rows = E.closedAt(m, E.S.cursor).slice(cl ? (open ? -2 : -3) : -80).reverse(); // clients see only the latest three signals, on the 5m chart
-    const row = (t, isOpen) => '<tr><td>' + esc(stampL(t.sigT + m * 60)) + '</td><td class="' + (t.side === 1 ? 'up' : 'dn') + '">' + (t.side === 1 ? 'Buy' : 'Sell') + '</td><td>' + esc(SNAME[t.strat] || t.strat || '') + '</td><td>' + fmt(t.entry) + '</td><td>' + fmt(t.sl) + '</td><td>' + t.tp.map(x => fmt(x, 0)).join(' / ') + '</td><td>' + (isOpen ? 'open' : esc(t.exitK)) + '</td><td class="' + (isOpen ? '' : t.R >= 0 ? 'up' : 'dn') + '">' + (isOpen ? '' : sgn(t.R)) + '</td></tr>';
-    $('#hTable').innerHTML = '<tr><th>Posted (candle close)</th><th>Side</th><th>Strategy</th><th>Entry</th><th>Stop</th><th>TP1 / TP2 / TP3</th><th>Exit</th><th>R</th></tr>' + (open ? row(open, true) : '') + (rows.length ? rows.map(t => row(t, false)).join('') : '<tr><td colspan="8" class="mute">No closed signals on this timeframe in the loaded data.</td></tr>');
+    const cl = document.body.classList.contains('client'), adm = !cl && AUTH.me && AUTH.me.role === 'admin', m = cl ? 5 : +$('#hTf').value, open = E.openAt(m, E.S.cursor), all = E.closedAt(m, E.S.cursor, adm), rows = all.slice(cl ? (open ? -2 : -3) : -80).reverse(); // clients see only the latest three signals, on the 5m chart
+    const row = (t, isOpen) => { const x = !isOpen && E.EXCL[t.sigT + '-' + t.strat]; return '<tr' + (x ? ' style="opacity:.45;text-decoration:line-through"' : '') + '>' + (adm ? '<td>' + (isOpen ? '' : '<input type="checkbox" data-ex="' + t.sigT + '-' + t.strat + '">') + '</td>' : '') + '<td>' + esc(stampL(t.sigT + m * 60)) + '</td><td class="' + (t.side === 1 ? 'up' : 'dn') + '">' + (t.side === 1 ? 'Buy' : 'Sell') + '</td><td>' + esc(SNAME[t.strat] || t.strat || '') + '</td><td>' + fmt(t.entry) + '</td><td>' + fmt(t.sl) + '</td><td>' + t.tp.map(v => fmt(v, 0)).join(' / ') + '</td><td>' + (isOpen ? 'open' : esc(t.exitK) + (x ? ' (removed)' : '')) + '</td><td class="' + (isOpen ? '' : t.R >= 0 ? 'up' : 'dn') + '">' + (isOpen ? '' : sgn(t.R)) + '</td></tr>'; };
+    $('#hAct').style.display = adm ? 'flex' : 'none';
+    $('#hTable').innerHTML = '<tr>' + (adm ? '<th></th>' : '') + '<th>Posted (candle close)</th><th>Side</th><th>Strategy</th><th>Entry</th><th>Stop</th><th>TP1 / TP2 / TP3</th><th>Exit</th><th>R</th></tr>' + (open ? row(open, true) : '') + (rows.length ? rows.map(t => row(t, false)).join('') : '<tr><td colspan="9" class="mute">No closed signals on this timeframe in the loaded data.</td></tr>');
+  }
+  async function loadExcl() {
+    if (!AUTH.sess || !AUTH.on) return;
+    try { const r = await sbFetch('/rest/v1/signal_exclusions?select=key'); if (!r.ok) return; const j = await r.json(); Object.keys(E.EXCL).forEach(k => delete E.EXCL[k]); j.forEach(x => { E.EXCL[x.key] = 1; }); renderSnap(); st.dirty = true; if (!$('#mAcct').hidden) hRender(); } catch (e) {}
+  }
+  async function exclSet(on) {
+    const keys = [...document.querySelectorAll('#hTable [data-ex]:checked')].map(x => x.dataset.ex), m = $('#hMsg'); if (!keys.length) { m.textContent = 'Tick the signals first.'; return; }
+    if (on && !confirm('Remove ' + keys.length + ' signal(s) from the history and the win rate?')) return;
+    m.textContent = 'Saving...';
+    const r = on ? await sbFetch('/rest/v1/signal_exclusions?on_conflict=key', { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' }, body: JSON.stringify(keys.map(k => ({ key: k }))) })
+      : await sbFetch('/rest/v1/signal_exclusions?key=in.(' + keys.map(k => '"' + k + '"').join(',') + ')', { method: 'DELETE' });
+    m.textContent = r.ok ? (on ? 'Removed. The win rate now uses the rest.' : 'Restored.') : 'Could not save.'; await loadExcl();
   }
   function openAcct() {
     $('#mAcct').hidden = false; $('#acctWho').textContent = AUTH.me ? AUTH.me.email : '';
@@ -3033,8 +3050,10 @@ if (typeof module !== 'undefined') module.exports = Engine;
   const doOut = async () => { try { if (AUTH.sess) await sbFetch('/auth/v1/logout', { method: 'POST' }); } catch (e) {} stopWatch(); closeWs(); sbClear(); AUTH.started = false; $('#mAcct').hidden = true; $('#mAdmin').hidden = true; $('#planChip').hidden = true; $('#acctOpen').hidden = true; $('#adminOpen').hidden = true; $('#signOut').hidden = true; $('#phoneAlerts').hidden = true; if (AUTH.on) document.body.classList.add('client'); if (window.paClose) window.paClose(); setMode('in'); gate.show('forms'); };
   $('#signOut').onclick = doOut; $('#gOut').onclick = doOut;
   $('#gRecheck').onclick = async () => { $('#gLockStat').textContent = 'Checking...'; try { await loadMe(); if (AUTH.ok) route(); else { $('#gLockStat').textContent = 'Not active yet. The admin switches you on after checking the payment.'; planChip(); } } catch (e) { $('#gLockStat').textContent = e.message; } };
-  $('#acctOpen').onclick = openAcct; $('#tabJ').onclick = () => tabs('J'); $('#tabH').onclick = () => tabs('H'); $('#hTf').onchange = hRender;
+  $('#acctOpen').onclick = openAcct; $('#tabJ').onclick = () => tabs('J'); $('#tabH').onclick = () => tabs('H'); $('#hTf').onchange = hRender; $('#hRemove').onclick = () => exclSet(true); $('#hRestore').onclick = () => exclSet(false); setInterval(loadExcl, 120000); setTimeout(loadExcl, 3500);
   $('#jUse').onclick = jUseSignal; $('#jAdd').onclick = jAddRow;
+  $('#jTable').addEventListener('change', e => { if (e.target.id === 'jAll') document.querySelectorAll('#jTable [data-jsel]').forEach(c => { c.checked = e.target.checked; }); });
+  $('#jDelSel').onclick = async () => { const ids = [...document.querySelectorAll('#jTable [data-jsel]:checked')].map(c => c.dataset.jsel); if (!ids.length) { $('#jMsg').textContent = 'Tick the trades first.'; return; } if (!confirm('Delete ' + ids.length + ' trade(s)?')) return; await sbFetch('/rest/v1/journal?id=in.(' + ids.join(',') + ')', { method: 'DELETE' }); jLoad(); };
   $('#jTable').addEventListener('click', async e => { const b = e.target.closest('[data-del]'); if (!b) return; if (!confirm('Delete this trade?')) return; await sbFetch('/rest/v1/journal?id=eq.' + b.dataset.del, { method: 'DELETE' }); jLoad(); });
   /* strategy list: which setups are in use, how each has performed, and a tick box to remove it (saved for everyone, alerts included) */
   const ST_INFO = [['vw1', 'VWAP band break'], ['vw2', 'VWAP reaction'], ['vw3', 'VWAP band reaction']];
@@ -3175,7 +3194,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     b.textContent = 'A new version is ready. Tap to update.'; b.onclick = () => location.reload(); document.body.appendChild(b);
   }
   async function check() {
-    try { const r = await fetch(location.pathname + '?u=' + Date.now(), { cache: 'no-store' }); const t = await r.text(); const m = t.match(/<meta name="build" content="(\d+)">/); if (m && m[1] !== mine) banner(); } catch (e) {}
+    try { const r = await fetch(location.pathname + '?u=' + Date.now(), { cache: 'no-store' }); const t = await r.text(); const m = t.match(/<meta name="build" content="12-10 tp-wick-fix, remove-unfilled">/); if (m && m[1] !== mine) banner(); } catch (e) {}
   }
   setInterval(check, 120000); setTimeout(check, 20000);
 })();

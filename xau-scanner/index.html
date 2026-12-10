@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="1796867961">
+<meta name="build" content="1796868377">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2592,7 +2592,19 @@ if (typeof module !== 'undefined') module.exports = Engine;
     const lv = cl.filter(x => x.sigT >= 1796648000), lw = lv.filter(x => x.R > 0).length, lr = lv.reduce((q, x) => q + x.R, 0), lt = lv.filter(x => x.exitK === 'TP3').length;
     const live = lv.length ? [['Win rate', Math.round(lw / lv.length * 100) + '%', lw / lv.length >= .5 ? 'up' : 'dn'], ['Total R', sgn(lr) + 'R', lr >= 0 ? 'up' : 'dn'], ['Trades', lv.length + '', ''], ['Full target', lt + '', '']] : [];
     $('#snap').innerHTML = t.map(x => '<div><span class="lbl">' + x[0] + '</span><div class="v ' + x[2] + '">' + x[1] + '</div></div>').join('') +
-      (live.length ? '<div style="grid-column:1/-1;border-top:1px solid var(--line,#2a3340);padding-top:8px;margin-top:2px"><span class="lbl">Since the VWAP start (7 Dec)</span></div>' + live.map(x => '<div><span class="lbl">' + x[0] + '</span><div class="v ' + x[2] + '">' + x[1] + '</div></div>').join('') : '');
+      (live.length ? '<div style="grid-column:1/-1;border-top:1px solid var(--line,#2a3340);padding-top:8px;margin-top:2px"><span class="lbl">Replay since the VWAP start (7 Dec)</span></div>' + live.map(x => '<div><span class="lbl">' + x[0] + '</span><div class="v ' + x[2] + '">' + x[1] + '</div></div>').join('') : '') + ledgerHtml();
+  }
+  /* the live record: every signal is stored by the server when it is posted and its real outcome is written once, then never recomputed. Unfilled orders are counted as voided, not as losses. */
+  let LEDGER = null;
+  async function loadLedger() {
+    if (!AUTH.sess || !AUTH.on) return;
+    try { const r = await sbFetch('/rest/v1/bot_signals?select=r,exit_kind,filled,engine_version,sig_t&engine_version=not.is.null&status=eq.closed&order=sig_t.desc&limit=1000'); if (!r.ok) return; LEDGER = await r.json(); renderSnap(); } catch (e) {}
+  }
+  function ledgerHtml() {
+    if (!LEDGER) return ''; const f = LEDGER.filter(x => x.filled === true), v = LEDGER.filter(x => x.filled === false).length; if (!f.length && !v) return '';
+    const ver = {}; f.forEach(x => { const o = ver[x.engine_version] = ver[x.engine_version] || { n: 0, w: 0, R: 0 }; o.n++; o.R += +x.r; if (+x.r > 0) o.w++; });
+    const rows = Object.keys(ver).sort().reverse().map(k => { const o = ver[k]; return '<div><span class="lbl">' + esc(k) + '</span><div class="v ' + (o.R >= 0 ? 'up' : 'dn') + '">' + Math.round(o.w / o.n * 100) + '% | ' + sgn(o.R) + 'R | ' + o.n + ' trades</div></div>'; }).join('');
+    return '<div style="grid-column:1/-1;border-top:1px solid var(--line,#2a3340);padding-top:8px;margin-top:2px"><span class="lbl">Live record (written by the server, never recomputed)</span></div>' + (rows || '<div style="grid-column:1/-1"><span class="lbl">No finished trades yet</span></div>') + (v ? '<div style="grid-column:1/-1"><span class="lbl">Orders that never filled (not losses): ' + v + '</span></div>' : '');
   }
   function renderBottom() {
     const z = E.zones(E.S.cursor), px = z.price;
@@ -2934,6 +2946,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     setInterval(async () => { if (!AUTH.sess) return; try { await loadMe(); } catch (e) { return; } planChip(); if (!AUTH.ok) showLocked(); else if (!AUTH.started) route(); }, 180000);
     setInterval(planChip, 60000);
     setInterval(sessionCheck, 60000);
+    setInterval(loadLedger, 120000); setTimeout(loadLedger, 6000);
   }
 
   /* journal + signal history */

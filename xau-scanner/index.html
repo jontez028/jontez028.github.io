@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-12 ob-trend">
+<meta name="build" content="12-12 hide-removed">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -408,7 +408,7 @@ body.client #testSig, body.client #btOpen2, body.client #snapCard, body.client #
       </div>
       <div id="paneH" hidden>
         <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><span class="lbl">Timeframe</span><select id="hTf" style="background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:5px 8px;font:500 12px var(--f-mono)"></select><span class="lbl" style="text-transform:none;letter-spacing:0;font-size:12px">Every signal the scanner would have fired on closed candles, newest first, costs included.</span></div>
-        <div id="hAct" style="display:none;gap:8px;align-items:center;margin-bottom:8px"><button class="btn tiny" id="hRemove" type="button">Remove ticked (not triggered)</button><button class="btn tiny" id="hRestore" type="button">Restore ticked</button><span class="mute" id="hMsg" style="font-size:12px"></span></div>
+        <div id="hAct" style="display:none;gap:8px;align-items:center;margin-bottom:8px"><button class="btn tiny" id="hRemove" type="button">Remove ticked (not triggered)</button><button class="btn tiny" id="hRestore" type="button">Restore ticked</button><label class="mute" style="font-size:12px;display:flex;gap:4px;align-items:center"><input type="checkbox" id="hShowRem"> Show removed (<span id="hRemN">0</span>)</label><span class="mute" id="hMsg" style="font-size:12px"></span></div>
         <div class="tblwrap"><table class="t" id="hTable"></table></div>
       </div>
     </div>
@@ -3077,9 +3077,10 @@ if (typeof module !== 'undefined') module.exports = Engine;
     $('#jSide').value = o.side === 1 ? 'buy' : 'sell'; $('#jTf').value = String(SM()); $('#jStrat').value = o.strat || o.trigger || ''; $('#jEntry').value = (+o.entry).toFixed(2); $('#jSl').value = (+o.sl).toFixed(2); m.textContent = 'Filled from the current signal. Add the exit price when you close the trade.';
   }
   function hRender() {
-    const cl = document.body.classList.contains('client'), adm = !cl && AUTH.me && AUTH.me.role === 'admin', m = cl ? 5 : +$('#hTf').value, open = E.openAt(m, E.S.cursor), all = E.closedAt(m, E.S.cursor, adm), rows = all.slice(cl ? (open ? -2 : -3) : -80).reverse(); // clients see only the latest three signals, on the 5m chart
+    const cl = document.body.classList.contains('client'), adm = !cl && AUTH.me && AUTH.me.role === 'admin', m = cl ? 5 : +$('#hTf').value, open = E.openAt(m, E.S.cursor), all0 = E.closedAt(m, E.S.cursor, adm), nRem = all0.filter(t => E.EXCL[t.sigT + '-' + t.strat]).length, showRem = adm && $('#hShowRem') && $('#hShowRem').checked, all = showRem ? all0 : all0.filter(t => !E.EXCL[t.sigT + '-' + t.strat]), rows = all.slice(cl ? (open ? -2 : -3) : -80).reverse(); // clients see only the latest three signals, on the 5m chart
     const row = (t, isOpen) => { const x = !isOpen && E.EXCL[t.sigT + '-' + t.strat]; return '<tr' + (x ? ' style="opacity:.45;text-decoration:line-through"' : '') + '>' + (adm ? '<td>' + (isOpen ? '' : '<input type="checkbox" data-ex="' + t.sigT + '-' + t.strat + '">') + '</td>' : '') + '<td>' + esc(stampL(t.sigT + m * 60)) + '</td><td class="' + (t.side === 1 ? 'up' : 'dn') + '">' + (t.side === 1 ? 'Buy' : 'Sell') + '</td><td>' + esc(SNAME[t.strat] || t.strat || '') + '</td><td>' + fmt(t.entry) + '</td><td>' + fmt(t.sl) + '</td><td>' + t.tp.map(v => fmt(v, 0)).join(' / ') + '</td><td>' + (isOpen ? 'open' : esc(t.exitK) + (x ? ' (removed)' : '')) + '</td><td class="' + (isOpen ? '' : t.R >= 0 ? 'up' : 'dn') + '">' + (isOpen ? '' : sgn(t.R)) + '</td></tr>'; };
     $('#hAct').style.display = adm ? 'flex' : 'none';
+    if ($('#hRemN')) $('#hRemN').textContent = nRem;
     $('#hTable').innerHTML = '<tr>' + (adm ? '<th></th>' : '') + '<th>Posted (candle close)</th><th>Side</th><th>Strategy</th><th>Entry</th><th>Stop</th><th>TP1 / TP2 / TP3</th><th>Exit</th><th>R</th></tr>' + (open ? row(open, true) : '') + (rows.length ? rows.map(t => row(t, false)).join('') : '<tr><td colspan="9" class="mute">No closed signals on this timeframe in the loaded data.</td></tr>');
   }
   async function loadExcl() {
@@ -3142,7 +3143,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
   const doOut = async () => { try { if (AUTH.sess) await sbFetch('/auth/v1/logout', { method: 'POST' }); } catch (e) {} stopWatch(); closeWs(); sbClear(); AUTH.started = false; $('#mAcct').hidden = true; $('#mAdmin').hidden = true; $('#planChip').hidden = true; $('#acctOpen').hidden = true; $('#adminOpen').hidden = true; $('#signOut').hidden = true; $('#phoneAlerts').hidden = true; if (AUTH.on) document.body.classList.add('client'); if (window.paClose) window.paClose(); setMode('in'); gate.show('forms'); };
   $('#signOut').onclick = doOut; $('#gOut').onclick = doOut;
   $('#gRecheck').onclick = async () => { $('#gLockStat').textContent = 'Checking...'; try { await loadMe(); if (AUTH.ok) route(); else { $('#gLockStat').textContent = 'Not active yet. The admin switches you on after checking the payment.'; planChip(); } } catch (e) { $('#gLockStat').textContent = e.message; } };
-  $('#acctOpen').onclick = openAcct; $('#tabJ').onclick = () => tabs('J'); $('#tabH').onclick = () => tabs('H'); $('#hTf').onchange = hRender; $('#hRemove').onclick = () => exclSet(true); $('#hRestore').onclick = () => exclSet(false); setInterval(loadExcl, 120000); setTimeout(loadExcl, 3500); setInterval(loadHeads, 300000); setTimeout(loadHeads, 4000); setTimeout(loadHeads, 12000);
+  $('#acctOpen').onclick = openAcct; $('#tabJ').onclick = () => tabs('J'); $('#tabH').onclick = () => tabs('H'); $('#hTf').onchange = hRender; $('#hRemove').onclick = () => exclSet(true); $('#hShowRem').onchange = hRender; $('#hRestore').onclick = () => exclSet(false); setInterval(loadExcl, 120000); setTimeout(loadExcl, 3500); setInterval(loadHeads, 300000); setTimeout(loadHeads, 4000); setTimeout(loadHeads, 12000);
   $('#jUse').onclick = jUseSignal; $('#jAdd').onclick = jAddRow;
   $('#jTable').addEventListener('change', e => { if (e.target.id === 'jAll') document.querySelectorAll('#jTable [data-jsel]').forEach(c => { c.checked = e.target.checked; }); });
   $('#jDelSel').onclick = async () => { const ids = [...document.querySelectorAll('#jTable [data-jsel]:checked')].map(c => c.dataset.jsel); if (!ids.length) { $('#jMsg').textContent = 'Tick the trades first.'; return; } if (!confirm('Delete ' + ids.length + ' trade(s)?')) return; await sbFetch('/rest/v1/journal?id=in.(' + ids.join(',') + ')', { method: 'DELETE' }); jLoad(); };

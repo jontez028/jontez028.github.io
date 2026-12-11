@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-11 no-keep-done">
+<meta name="build" content="12-12 ob-block">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1003,7 +1003,7 @@ const makeEngine = function () {
      Stand-ins (the spec asks which indicators you use): green MA = 20 SMA, blue MA = 50 EMA, POC = most-traded $1 price band of the last 24h by time at price.
      Point values in the spec (20 stretch, 5-7 stops, ...) are scaled by ATR(14)/5 because the spec day had a 5m ATR of about 5. */
   P.spec = 1; P.entryTf = 5;
-  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'tp2be' };
+  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'tp2be', obBlock: 1 };
   const SESS = h => h < 7 ? 'Tokyo' : h < 13 ? 'London' : 'New York';
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
   function specLevels(tf, i) {
@@ -1317,6 +1317,41 @@ const makeEngine = function () {
     return vwSig('vw3', 10, 'VWAP band reaction ' + (side === 1 ? 'buy' : 'sell'), tf, i, side, q.c, side === 1 ? q.l - 0.3 * a : q.h + 0.3 * a, v.m, v, 'Reacted from the ' + (side === 1 ? 'lower' : 'upper') + ' band, first target VWAP, then the other band', side === 1 ? v.up : v.lo);
   };
   const SPEC_IDS = ['vw1', 'vw2', 'vw3']; // the three VWAP rules only (MA rejection was removed)
+
+  /* ---------- order block path filter (same structure code the chart draws: pivots 50 / 5, BOS and CHoCH on a close, order block = extreme candle of the leg, mitigated by high or low) ----------
+     A signal is skipped when an opposing order block sits between the entry and TP1: price would have to push through supply (buys) or demand (sells) just to reach the first target. */
+  function obBlocked(tf, i, s) {
+    const B = tf.bars; if (i < 60 || !B[i]) return false;
+    tf._obc = tf._obc || {}; const ck = i + ':' + B[i].t + ':' + s.side + ':' + s.entry.toFixed(2) + ':' + s.tp[0].toFixed(2); if (tf._obc[ck] !== undefined) return tf._obc[ck];
+    const s0 = Math.max(0, i - 1500), atr = [], pH = [], pL = []; let sum = 0; const tr = [];
+    for (let k = s0; k <= i; k++) {
+      const t = k > s0 ? Math.max(B[k].h - B[k].l, Math.abs(B[k].h - B[k - 1].c), Math.abs(B[k].l - B[k - 1].c)) : B[k].h - B[k].l;
+      tr[k] = t; sum += t; if (k - 200 >= s0) sum -= tr[k - 200]; atr[k] = sum / Math.min(200, k - s0 + 1);
+      const hv = (B[k].h - B[k].l) >= 2 * atr[k]; pH[k] = hv ? B[k].l : B[k].h; pL[k] = hv ? B[k].h : B[k].l;
+    }
+    const mk = size => ({ size: size, leg: 0, hi: null, lo: null, trend: 0 }), sw = mk(50), it = mk(5), obs = [];
+    const piv = (det, k) => {
+      const p = k - det.size; if (p < s0) return; let mx = -Infinity, mn = Infinity; for (let q = p + 1; q <= k; q++) { if (B[q].h > mx) mx = B[q].h; if (B[q].l < mn) mn = B[q].l; }
+      const prev = det.leg; if (B[p].h > mx) det.leg = 0; else if (B[p].l < mn) det.leg = 1;
+      if (det.leg !== prev) { if (det.leg === 1) det.lo = { lvl: B[p].l, idx: p, crossed: false }; else det.hi = { lvl: B[p].h, idx: p, crossed: false }; }
+    };
+    const brk = (det, internal, k) => {
+      const c = B[k].c, cp = B[k - 1].c;
+      if (det.hi && !det.hi.crossed && cp <= det.hi.lvl && c > det.hi.lvl && (!internal || !sw.hi || det.hi.lvl !== sw.hi.lvl)) {
+        det.hi.crossed = true; det.trend = 1; let x = det.hi.idx; for (let q = det.hi.idx; q < k; q++) if (pL[q] < pL[x]) x = q; obs.push({ bias: 1, hi: pH[x], lo: pL[x] });
+      }
+      if (det.lo && !det.lo.crossed && cp >= det.lo.lvl && c < det.lo.lvl && (!internal || !sw.lo || det.lo.lvl !== sw.lo.lvl)) {
+        det.lo.crossed = true; det.trend = -1; let x = det.lo.idx; for (let q = det.lo.idx; q < k; q++) if (pH[q] > pH[x]) x = q; obs.push({ bias: -1, hi: pH[x], lo: pL[x] });
+      }
+    };
+    for (let k = s0 + 1; k <= i; k++) {
+      const b = B[k]; piv(sw, k); piv(it, k); brk(it, true, k); brk(sw, false, k);
+      for (let q = obs.length - 1; q >= 0; q--) { const o = obs[q]; if ((o.bias === -1 && b.h > o.hi) || (o.bias === 1 && b.l < o.lo)) obs.splice(q, 1); }
+    }
+    const e = s.entry, t1 = s.tp[0], d = s.side;
+    const r = obs.some(o => o.bias === -d && (d === 1 ? (o.lo > e && o.lo < t1) : (o.hi < e && o.hi > t1)));
+    tf._obc[ck] = r; return r;
+  }
   function evalSpec(tf, i, cur) {
     if (tf.m !== P.entryTf || i < 60) return null;
     const h = hourOf(tf.bars[i].t + 300); if (h < P.sp.hours[0] || h >= P.sp.hours[1]) return null;
@@ -1328,6 +1363,7 @@ const makeEngine = function () {
       const s = SPEC_FN[id](tf, i, cur); if (!s) continue;
       if (s.blockers.length) { if (!P.sp.keepBlocked) continue; }
       specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue; { const bb = biasAt(cur, 5, P.sp.mtfMax || 0), bi = bb.bias; s.mtfBias = bi; if ((id !== 's7' && id !== 'vw2' && id !== 'vw3') && P.sp.mtfMode) { const need = P.sp.mtfMode >= 2 ? [5, 15, 30, 60] : [15, 60]; if (bb.per.some(p => p.ok && need.indexOf(p.m) >= 0 && s.side * p.s < 0)) continue; } /* the shorter timeframes must not oppose the trade: the big ones lag a turn */ if ((id !== 's7' && id !== 'vw2' && id !== 'vw3') && P.sp.mtf !== null && P.sp.mtf !== undefined && s.side * bi < P.sp.mtf) continue; if (s.reasons && (id !== 's7' && id !== 'vw2' && id !== 'vw3')) s.reasons = s.reasons.concat(['All-timeframe trend is ' + (bi >= 25 ? 'bullish' : bi <= -25 ? 'bearish' : 'mixed') + ' (' + (bi > 0 ? '+' : '') + bi.toFixed(0) + '), the 5m entry does not fight it']); } /* all-timeframe trend gate: no buys in a bearish market, no sells in a bullish one */ s.style = (s.conf >= 4 && s.state !== 'Balance' && s.setupNo <= 3 && Math.abs(s.tp[2] - s.entry) / s.risk >= 3) ? 'SWING' : 'SCALP';
+      if (P.sp.obBlock && obBlocked(tf, i, s)) continue; /* opposing order block before TP1 */
       if (!best || s.conf > best.conf) best = s; // setup 1 is checked first, so it wins ties
     }
     return best;

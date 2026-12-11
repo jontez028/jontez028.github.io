@@ -858,7 +858,7 @@ const makeEngine = function () {
   function evalSpec(tf, i, cur) {
     if (tf.m !== P.entryTf || i < 60) return null;
     const h = hourOf(tf.bars[i].t + 300); if (h < P.sp.hours[0] || h >= P.sp.hours[1]) return null;
-    /* news blackout: no new signal from 30 minutes before until 30 minutes after a high impact USD release */
+    /* news blackout: no new signal from 30 minutes before until 45 minutes after a high impact USD release */
     const BO = P.sp.blackouts; if (BO) { const tc = tf.bars[i].t + 300; for (let q = 0; q < BO.length; q++) if (tc >= BO[q][0] && tc <= BO[q][1]) return null; }
     const on = P.enabled ? SPEC_IDS.filter(x => P.enabled.indexOf(x) >= 0) : SPEC_IDS;
     let best = null;

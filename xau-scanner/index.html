@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-11 news-blackout">
+<meta name="build" content="12-11 blackout-45">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1320,7 +1320,7 @@ const makeEngine = function () {
   function evalSpec(tf, i, cur) {
     if (tf.m !== P.entryTf || i < 60) return null;
     const h = hourOf(tf.bars[i].t + 300); if (h < P.sp.hours[0] || h >= P.sp.hours[1]) return null;
-    /* news blackout: no new signal from 30 minutes before until 30 minutes after a high impact USD release */
+    /* news blackout: no new signal from 30 minutes before until 45 minutes after a high impact USD release */
     const BO = P.sp.blackouts; if (BO) { const tc = tf.bars[i].t + 300; for (let q = 0; q < BO.length; q++) if (tc >= BO[q][0] && tc <= BO[q][1]) return null; }
     const on = P.enabled ? SPEC_IDS.filter(x => P.enabled.indexOf(x) >= 0) : SPEC_IDS;
     let best = null;
@@ -2580,7 +2580,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
       const bi = E.biasAt(cur, m), b = bi.bias, cl = E.closedAt(m, cur), last = cl[cl.length - 1];
       pill.textContent = 'Wait'; pill.className = 'pill wait';
       const need = E.P.spec ? (m !== E.P.entryTf ? 'Entries are only taken on the 5m chart. The other charts are used to grade them. Switch to 5m.' : 'Watching the 5m for one of the five spec setups. The 15m, 1H and 4H charts grade each entry A+, A or B.') : Math.abs(b) < E.P.biasMin ? 'Timeframes do not agree enough yet. Needs a bias of +30 or -30.' : 'Bias is ' + (b > 0 ? 'bullish' : 'bearish') + '. Waiting for a pullback to the 20 EMA or a 20-bar breakout with a score of ' + E.P.thresh + '+.';
-      const bo = blackoutNow(), boHtml = bo ? '<div class="warn" style="margin:0 0 8px"><b>HIGH RISK NEWS WINDOW</b>: ' + esc(bo.title) + ' at ' + hm(bo.t / 1000) + ' ' + TZ + '. No trades are shown from 30 minutes before until 30 minutes after (until ' + hm(bo.t / 1000 + 1800) + '). ' + esc(newsRead(bo)) + '</div>' : '';
+      const bo = blackoutNow(), boHtml = bo ? '<div class="warn" style="margin:0 0 8px"><b>HIGH RISK NEWS WINDOW</b>: ' + esc(bo.title) + ' at ' + hm(bo.t / 1000) + ' ' + TZ + '. No trades are shown from 30 minutes before until 45 minutes after (until ' + hm(bo.t / 1000 + 2700) + '). ' + esc(newsRead(bo)) + '</div>' : '';
       body.innerHTML = boHtml + '<div class="score"><span class="lbl">Bias</span><div class="bar"><i style="width:' + Math.min(100, Math.abs(b)) + '%;background:' + (b >= 0 ? C.up : C.dn) + '"></i></div><span class="num">' + sgn0(b) + '</span></div><div class="note" style="margin-top:0">' + need + '</div>' +
         (last ? '<div class="note">Last: ' + (last.side === 1 ? 'buy' : 'sell') + ' ' + fmt(last.entry) + ' at ' + dm(last.sigT + m * 60) + ' ' + hm(last.sigT + m * 60) + ', <b class="num ' + (last.R > 0 ? 'up' : 'dn') + '">' + sgn(last.R) + 'R</b> (' + last.exitK + ').</div>' : '');
     }
@@ -2796,13 +2796,13 @@ if (typeof module !== 'undefined') module.exports = Engine;
     } catch (e) {}
     newsRender();
   }
-  /* no new trades from 30 minutes before until 30 minutes after a high impact USD release */
+  /* no new trades from 30 minutes before until 45 minutes after a high impact USD release */
   function applyBlackouts() {
-    const w = (NEWS.rows || []).filter(e => e.impact === 'High').map(e => { const t = Date.parse(e.ts) / 1000; return [t - 1800, t + 1800]; }), k = JSON.stringify(w);
+    const w = (NEWS.rows || []).filter(e => e.impact === 'High').map(e => { const t = Date.parse(e.ts) / 1000; return [t - 1800, t + 2700]; }), k = JSON.stringify(w);
     if (k !== NEWS.boKey) { NEWS.boKey = k; E.P.sp.blackouts = w.length ? w : null; st.dirty = true; }
   }
   function blackoutNow() {
-    const now = Date.now(); return (NEWS.rows || []).filter(e => e.impact === 'High').map(e => Object.assign({ t: Date.parse(e.ts) }, e)).find(e => now >= e.t - 1800e3 && now <= e.t + 1800e3) || null;
+    const now = Date.now(); return (NEWS.rows || []).filter(e => e.impact === 'High').map(e => Object.assign({ t: Date.parse(e.ts) }, e)).find(e => now >= e.t - 1800e3 && now <= e.t + 2700e3) || null;
   }
   function newsRender() {
     const el = $('#newsBar'); if (!el) return;

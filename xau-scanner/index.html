@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-11 blackout-45">
+<meta name="build" content="12-11 no-keep-done">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2052,10 +2052,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     }
     const pe = !isClosed() && E.pendingAt(m);
     if (pe) return Object.assign({}, pe, { pending: true, early: false, sigEnd: 0, ev: [], costR: 0, trigger: 'Waiting limit order. ' + (pe.trigger || ''), score: pe.score || 0, reasons: pe.reasons || [] });
-    /* a trade that reached its last target stays on screen until the next setup replaces it */
-    const lastDone = !isClosed() && E.closedAt(m, cur).slice(-1)[0];
-    if (lastDone && lastDone.exitK === 'TP3') return Object.assign({}, lastDone, { done: true });
-    return null;
+    return null;   /* a finished trade (including one that hit TP3) leaves the panel at once, so the scanner shows what it is watching for next. It stays in Last 3 signals. */
   }
   function makeFake(side) {
     const m = st.tf, tf = E.S.tfs[m], cur = E.S.cursor, jj = E.lastDone(tf, cur), px = E.price(), risk = Math.max(2, tf.atr[jj] * 1.2);

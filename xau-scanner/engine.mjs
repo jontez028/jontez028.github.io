@@ -860,7 +860,7 @@ const makeEngine = function () {
      A signal is skipped when an opposing order block sits between the entry and TP1: price would have to push through supply (buys) or demand (sells) just to reach the first target. */
   function obBlocked(tf, i, s) {
     const B = tf.bars; if (i < 60 || !B[i]) return false;
-    tf._obc = tf._obc || {}; const ck = i + ':' + B[i].t + ':' + s.side + ':' + s.entry.toFixed(2) + ':' + s.tp[0].toFixed(2); if (tf._obc[ck] !== undefined) return tf._obc[ck];
+    tf._obc = tf._obc || {}; const ck = P.sp.obBlock + ':' + i + ':' + B[i].t + ':' + s.side + ':' + s.entry.toFixed(2) + ':' + s.tp[0].toFixed(2); if (tf._obc[ck] !== undefined) return tf._obc[ck];
     const s0 = Math.max(0, i - 1500), atr = [], pH = [], pL = []; let sum = 0; const tr = [];
     for (let k = s0; k <= i; k++) {
       const t = k > s0 ? Math.max(B[k].h - B[k].l, Math.abs(B[k].h - B[k - 1].c), Math.abs(B[k].l - B[k - 1].c)) : B[k].h - B[k].l;
@@ -887,7 +887,8 @@ const makeEngine = function () {
       for (let q = obs.length - 1; q >= 0; q--) { const o = obs[q]; if ((o.bias === -1 && b.h > o.hi) || (o.bias === 1 && b.l < o.lo)) obs.splice(q, 1); }
     }
     const e = s.entry, t1 = s.tp[0], d = s.side;
-    const r = obs.some(o => o.bias === -d && (d === 1 ? (o.lo > e && o.lo < t1) : (o.hi < e && o.hi > t1)));
+    const blk = obs.some(o => o.bias === -d && (d === 1 ? (o.lo > e && o.lo < t1) : (o.hi < e && o.hi > t1))), trendOk = sw.trend === d || it.trend === d, M = P.sp.obBlock; /* 1 = opposing block only, 2 = block or trend disagrees, 3 = trend only */
+    const r = M === 3 ? !trendOk : M === 2 ? (blk || !trendOk) : blk;
     tf._obc[ck] = r; return r;
   }
   function evalSpec(tf, i, cur) {

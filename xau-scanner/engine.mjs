@@ -541,7 +541,7 @@ const makeEngine = function () {
      Stand-ins (the spec asks which indicators you use): green MA = 20 SMA, blue MA = 50 EMA, POC = most-traded $1 price band of the last 24h by time at price.
      Point values in the spec (20 stretch, 5-7 stops, ...) are scaled by ATR(14)/5 because the spec day had a 5m ATR of about 5. */
   P.spec = 1; P.entryTf = 5;
-  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'tp2be', obBlock: 2 };
+  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'tp2be', obBlock: 2, openAt: 23 };
   const SESS = h => h < 7 ? 'Tokyo' : h < 13 ? 'London' : 'New York';
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
   function specLevels(tf, i) {
@@ -893,7 +893,7 @@ const makeEngine = function () {
   }
   function evalSpec(tf, i, cur) {
     if (tf.m !== P.entryTf || i < 60) return null;
-    const h = hourOf(tf.bars[i].t + 300); if (h < P.sp.hours[0] || h >= P.sp.hours[1]) return null;
+    const h = hourOf(tf.bars[i].t + 300); /* scan from the market reopen: candles opening from openAt (23:00 UTC = 02:00 Nairobi) on Sunday to Thursday evenings count too, so the first hour after the open is not skipped */ const early = P.sp.openAt != null && hourOf(tf.bars[i].t) >= P.sp.openAt && new Date(tf.bars[i].t * 1000).getUTCDay() <= 4; if ((h < P.sp.hours[0] || h >= P.sp.hours[1]) && !early) return null;
     /* news blackout: no new signal from 30 minutes before until 45 minutes after a high impact USD release */
     const BO = P.sp.blackouts; if (BO) { const tc = tf.bars[i].t + 300; for (let q = 0; q < BO.length; q++) if (tc >= BO[q][0] && tc <= BO[q][1]) return null; }
     const on = P.enabled ? SPEC_IDS.filter(x => P.enabled.indexOf(x) >= 0) : SPEC_IDS;

@@ -223,7 +223,7 @@ const makeEngine = function () {
   // Only the strategies that made money in the signal history (3 Nov to 24 Nov, 79 signals): liquidity sweep +6.3R, Bollinger fade +5.6R, Fibonacci +5.2R.
   // Dropped: EMA pullback (-4.7R, 42% wins), short-term trend (-3.5R, 25% wins), RSI(2) pullback (-0.6R), breakout and opening range (scratches only).
   // To bring one back, add its id here, or set this to null to allow all 14.
-  P.enabled = ['vw1', 'vw2', 'vw3'];
+  P.enabled = ['vw1', 'vw2', 'vw3', 'ch1'];
   // Optional per-strategy minimum timeframe in minutes (strategy missing from the map is off). null = no gate.
   // Left off: after fixing a timestamp error in my tests, no strategy shows a proven edge on 15m or 1H.
   P.mt = null;
@@ -338,7 +338,8 @@ const makeEngine = function () {
     { id: 's8', n: 'POC pullback continuation', g: 'S', maxBars: 36 },
     { id: 'vw1', n: 'VWAP band break', g: 'S', maxBars: 36 },
     { id: 'vw2', n: 'VWAP reaction', g: 'S', maxBars: 36 },
-    { id: 'vw3', n: 'VWAP band reaction', g: 'S', maxBars: 36 }
+    { id: 'vw3', n: 'VWAP band reaction', g: 'S', maxBars: 36 },
+    { id: 'ch1', n: 'Change of character reversal', g: 'S', maxBars: 36 }
   ];
   const SID = {}; STRATS.forEach(s => { SID[s.id] = s; });
   const hourOf = t => { const d = new Date(t * 1000); return d.getUTCHours() + d.getUTCMinutes() / 60; };
@@ -854,7 +855,34 @@ const makeEngine = function () {
     if (q.h >= v.up - 0.3 * a && q.c < v.up && q.c < q.o) side = -1; else if (q.l <= v.lo + 0.3 * a && q.c > v.lo && q.c > q.o) side = 1; if (!side) return null; // touches or nearly reaches the band, then rejects it
     return vwSig('vw3', 10, 'VWAP band reaction ' + (side === 1 ? 'buy' : 'sell'), tf, i, side, q.c, side === 1 ? q.l - 0.3 * a : q.h + 0.3 * a, v.m, v, 'Reacted from the ' + (side === 1 ? 'lower' : 'upper') + ' band, first target VWAP, then the other band', side === 1 ? v.up : v.lo);
   };
-  const SPEC_IDS = ['vw1', 'vw2', 'vw3']; // the three VWAP rules only (MA rejection was removed)
+
+  /* ---------- change of character reversal (ch1) ----------
+     Internal structure (pivots 5) breaks against the swing trend (pivots 50) after a strong leg: the old trend just lost its last pivot. The entry is a limit at the broken level
+     (the retest), the stop sits past the extreme of the leg that did the breaking, valid for 12 candles. Same structure code as the chart. */
+  function chochEvents(tf) {
+    const B = tf.bars, n = B.length; if (tf._chc && tf._chc.n === n && tf._chc.t === (n ? B[n - 1].t : 0)) return tf._chc.by;
+    const by = {}, mk2 = size => ({ size: size, leg: 0, hi: null, lo: null, trend: 0 }), sw = mk2(50), it = mk2(5);
+    const piv = (det, i) => { const p = i - det.size; if (p < 0) return; let mx = -Infinity, mn = Infinity; for (let q = p + 1; q <= i; q++) { if (B[q].h > mx) mx = B[q].h; if (B[q].l < mn) mn = B[q].l; }
+      const prev = det.leg; if (B[p].h > mx) det.leg = 0; else if (B[p].l < mn) det.leg = 1;
+      if (det.leg !== prev) { if (det.leg === 1) det.lo = { lvl: B[p].l, idx: p, crossed: false }; else det.hi = { lvl: B[p].h, idx: p, crossed: false }; } };
+    const brk = (det, internal, i) => { const c = B[i].c, cp = B[i - 1].c, swT = sw.trend;
+      if (det.hi && !det.hi.crossed && cp <= det.hi.lvl && c > det.hi.lvl && (!internal || !sw.hi || det.hi.lvl !== sw.hi.lvl)) { if (internal && det.trend === -1 && swT === -1) by[i] = { dir: 1, lvl: det.hi.lvl, pidx: det.hi.idx }; det.hi.crossed = true; det.trend = 1; }
+      if (det.lo && !det.lo.crossed && cp >= det.lo.lvl && c < det.lo.lvl && (!internal || !sw.lo || det.lo.lvl !== sw.lo.lvl)) { if (internal && det.trend === 1 && swT === 1) by[i] = { dir: -1, lvl: det.lo.lvl, pidx: det.lo.idx }; det.lo.crossed = true; det.trend = -1; } };
+    for (let i = 1; i < n; i++) { piv(sw, i); piv(it, i); brk(it, true, i); brk(sw, false, i); }
+    tf._chc = { n: n, t: n ? B[n - 1].t : 0, by: by }; return by;
+  }
+  SPEC_FN.ch1 = function (tf, i) {
+    if (i < 60) return null; const e = chochEvents(tf)[i]; if (!e) return null;
+    const B = tf.bars, d = e.dir; let ext = d === 1 ? Infinity : -Infinity; for (let q = e.pidx; q <= i; q++) ext = d === 1 ? Math.min(ext, B[q].l) : Math.max(ext, B[q].h);
+    const leg = Math.abs(e.lvl - ext), legMin = P.sp.chLeg || 15; if (leg < legMin) return null;
+    const sl = d === 1 ? ext - 0.2 : ext + 0.2, entry = e.lvl, risk = Math.abs(entry - sl); if (risk < 3 || risk > 30 || (d === 1 ? entry <= sl : entry >= sl)) return null;
+    if (d === 1 ? B[i].c <= entry : B[i].c >= entry) return null;
+    const q = B[i], s = mk('ch1', tf, i, d, entry, sl, [risk, 2 * risk, 3 * risk], ['Internal structure broke ' + (d === 1 ? 'up' : 'down') + ' against the ' + (d === 1 ? 'down' : 'up') + 'trend after a ' + leg.toFixed(0) + ' point leg', 'Entry waits for the retest of the broken level ' + entry.toFixed(2)], 'Change of character ' + (d === 1 ? 'buy' : 'sell')); if (!s) return null;
+    const cx = specCtx(tf, i); s.setupNo = 11; s.setupName = 'Change of character ' + (d === 1 ? 'buy' : 'sell'); s.state = cx.state === 'down' ? 'Trend down' : cx.state === 'up' ? 'Trend up' : 'Balance';
+    s.pattern = 'Change of character after a strong leg'; s.zone = { lo: Math.min(q.l, entry), hi: Math.max(q.h, entry) }; s.sizeMul = 1; s.tpNames = ['First target', 'Second target', 'Final target']; s.invalid = sl; s.blockers = []; s.status = 'triggered'; s.pend = P.sp.chPend || 12;
+    return s;
+  };
+  const SPEC_IDS = ['vw1', 'vw2', 'vw3', 'ch1']; // the three VWAP rules only (MA rejection was removed)
 
   /* ---------- order block path filter (same structure code the chart draws: pivots 50 / 5, BOS and CHoCH on a close, order block = extreme candle of the leg, mitigated by high or low) ----------
      A signal is skipped when an opposing order block sits between the entry and TP1: price would have to push through supply (buys) or demand (sells) just to reach the first target. */
@@ -901,8 +929,8 @@ const makeEngine = function () {
     for (const id of on) {
       const s = SPEC_FN[id](tf, i, cur); if (!s) continue;
       if (s.blockers.length) { if (!P.sp.keepBlocked) continue; }
-      specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue; { const bb = biasAt(cur, 5, P.sp.mtfMax || 0), bi = bb.bias; s.mtfBias = bi; if ((id !== 's7' && id !== 'vw2' && id !== 'vw3') && P.sp.mtfMode) { const need = P.sp.mtfMode >= 2 ? [5, 15, 30, 60] : [15, 60]; if (bb.per.some(p => p.ok && need.indexOf(p.m) >= 0 && s.side * p.s < 0)) continue; } /* the shorter timeframes must not oppose the trade: the big ones lag a turn */ if ((id !== 's7' && id !== 'vw2' && id !== 'vw3') && P.sp.mtf !== null && P.sp.mtf !== undefined && s.side * bi < P.sp.mtf) continue; if (s.reasons && (id !== 's7' && id !== 'vw2' && id !== 'vw3')) s.reasons = s.reasons.concat(['All-timeframe trend is ' + (bi >= 25 ? 'bullish' : bi <= -25 ? 'bearish' : 'mixed') + ' (' + (bi > 0 ? '+' : '') + bi.toFixed(0) + '), the 5m entry does not fight it']); } /* all-timeframe trend gate: no buys in a bearish market, no sells in a bullish one */ s.style = (s.conf >= 4 && s.state !== 'Balance' && s.setupNo <= 3 && Math.abs(s.tp[2] - s.entry) / s.risk >= 3) ? 'SWING' : 'SCALP';
-      if (P.sp.obBlock && obBlocked(tf, i, s)) continue; /* opposing order block before TP1 */
+      specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue; { const bb = biasAt(cur, 5, P.sp.mtfMax || 0), bi = bb.bias; s.mtfBias = bi; if ((id !== 's7' && id !== 'vw2' && id !== 'vw3' && id !== 'ch1') && P.sp.mtfMode) { const need = P.sp.mtfMode >= 2 ? [5, 15, 30, 60] : [15, 60]; if (bb.per.some(p => p.ok && need.indexOf(p.m) >= 0 && s.side * p.s < 0)) continue; } /* the shorter timeframes must not oppose the trade: the big ones lag a turn */ if ((id !== 's7' && id !== 'vw2' && id !== 'vw3' && id !== 'ch1') && P.sp.mtf !== null && P.sp.mtf !== undefined && s.side * bi < P.sp.mtf) continue; if (s.reasons && (id !== 's7' && id !== 'vw2' && id !== 'vw3' && id !== 'ch1')) s.reasons = s.reasons.concat(['All-timeframe trend is ' + (bi >= 25 ? 'bullish' : bi <= -25 ? 'bearish' : 'mixed') + ' (' + (bi > 0 ? '+' : '') + bi.toFixed(0) + '), the 5m entry does not fight it']); } /* all-timeframe trend gate: no buys in a bearish market, no sells in a bullish one */ s.style = (s.conf >= 4 && s.state !== 'Balance' && s.setupNo <= 3 && Math.abs(s.tp[2] - s.entry) / s.risk >= 3) ? 'SWING' : 'SCALP';
+      if (P.sp.obBlock && id !== 'ch1' && obBlocked(tf, i, s)) continue; /* opposing order block before TP1 */
       if (!best || s.conf > best.conf) best = s; // setup 1 is checked first, so it wins ties
     }
     return best;
@@ -915,7 +943,7 @@ const makeEngine = function () {
     const bars = tf.bars, side = sig.side, risk = sig.risk, entry = sig.entry; let fi = -1;
     /* the entry is a limit order at the signal price. It waits (up to 24 candles) until the market touches it. It is void, and never a trade or a loss, if the candle opens past the stop
        or if price reaches target 1 first (the move left without us). A newer signal replaces it (see backtest). */
-    const PEND = P.sp.pendBars || 24;
+    const PEND = sig.pend || P.sp.pendBars || 24;
     for (let j = i + 1; j <= i + PEND; j++) {
       if (j >= bars.length) return { pending: { side: side, entry: entry, sl: sig.sl, tp: sig.tp, risk: risk, score: sig.score, reasons: sig.reasons, trigger: sig.trigger, strat: sig.strat, sigIdx: i, sigT: bars[i].t, grade: sig.grade, conf: sig.conf, tpNames: sig.tpNames, setupName: sig.setupName, blockers: sig.blockers } };
       const b = bars[j];

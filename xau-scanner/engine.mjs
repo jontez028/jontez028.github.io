@@ -956,6 +956,11 @@ const makeEngine = function () {
     const MB0 = sig.maxBars || P.maxBars; const HOLD = 288; let MB = Math.max(MB0, HOLD); // a trade is never closed by a clock: it stays open until its stop or a target is hit (24h safety cap only)
     for (let j = fi; j < bars.length && j <= fi + MB; j++) {
       const bb = bars[j];
+      /* a trade still running when a high impact news window opens (30 minutes before the release) is closed at that candle's open and kept in the history with the targets it had reached */
+      const BOX = P.sp.blackouts; if (BOX && j > fi && j > 0 && P.sp.newsExit !== false && BOX.some(w => bb.t >= w[0] && bars[j - 1].t < w[0] && bb.t < w[1])) {
+        const d = rem * ((bb.o - entry) * side / risk); R += d;
+        ev.push({ j: j, end: bb.end, k: hit[1] ? 'NEWS+TP2' : hit[0] ? 'NEWS+TP1' : 'NEWS', price: bb.o, dR: d, rem: 0 }); rem = 0; exit = j; break;
+      }
       if (side === 1 ? bb.l <= stop : bb.h >= stop) {
         const d = rem * ((stop - entry) * side / risk);
         R += d; ev.push({ j: j, end: bb.end, k: P.sp.mgmt === 'tp2be' ? (hit[1] ? 'STOP+BE' : 'SL') : hit[1] ? 'STOP+1R' : hit[0] ? 'BE' : 'SL', price: stop, dR: d, rem: 0 });

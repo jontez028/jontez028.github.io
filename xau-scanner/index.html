@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-15 news-trade">
+<meta name="build" content="12-15 news-exit">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1418,6 +1418,11 @@ const makeEngine = function () {
     const MB0 = sig.maxBars || P.maxBars; const HOLD = 288; let MB = Math.max(MB0, HOLD); // a trade is never closed by a clock: it stays open until its stop or a target is hit (24h safety cap only)
     for (let j = fi; j < bars.length && j <= fi + MB; j++) {
       const bb = bars[j];
+      /* a trade still running when a high impact news window opens (30 minutes before the release) is closed at that candle's open and kept in the history with the targets it had reached */
+      const BOX = P.sp.blackouts; if (BOX && j > fi && j > 0 && P.sp.newsExit !== false && BOX.some(w => bb.t >= w[0] && bars[j - 1].t < w[0] && bb.t < w[1])) {
+        const d = rem * ((bb.o - entry) * side / risk); R += d;
+        ev.push({ j: j, end: bb.end, k: hit[1] ? 'NEWS+TP2' : hit[0] ? 'NEWS+TP1' : 'NEWS', price: bb.o, dR: d, rem: 0 }); rem = 0; exit = j; break;
+      }
       if (side === 1 ? bb.l <= stop : bb.h >= stop) {
         const d = rem * ((stop - entry) * side / risk);
         R += d; ev.push({ j: j, end: bb.end, k: P.sp.mgmt === 'tp2be' ? (hit[1] ? 'STOP+BE' : 'SL') : hit[1] ? 'STOP+1R' : hit[0] ? 'BE' : 'SL', price: stop, dR: d, rem: 0 });
@@ -2457,7 +2462,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
         const star = t.counter || t.lt ? '*' : ''; if (buy) pill('Buy' + star, x, Y(b.l) + 8, '#00bcd4', 1); else pill('Sell' + star, x, Y(b.h) - 8, '#e91e63', -1);
       }
       if (t.exitEnd <= cur && t.exitIdx >= first && t.exitIdx <= j) {
-        const x = X(t.exitIdx), y = Y(t.exitPx), lab = t.exitK === 'STOP+1R' ? 'TP1' : t.exitK === 'STOP+BE' ? 'TP2' : t.exitK === 'BE' ? 'BE' : t.exitK === 'TIME' ? 'T' : t.exitK, win = t.R > 0;
+        const x = X(t.exitIdx), y = Y(t.exitPx), lab = t.exitK === 'STOP+1R' ? 'TP1' : t.exitK === 'STOP+BE' ? 'TP2' : t.exitK === 'BE' ? 'BE' : t.exitK === 'TIME' ? 'T' : t.exitK === 'NEWS+TP2' ? 'TP2' : t.exitK === 'NEWS+TP1' ? 'TP1' : t.exitK, win = t.R > 0;
         g.fillStyle = win ? T.tp : T.sl; g.beginPath(); g.arc(x, y, 2.2, 0, 6.3); g.fill();
         g.fillStyle = T.axis; g.font = '700 9.5px "IBM Plex Sans", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(lab, x, y + (t.side === 1 ? -10 : 11));
       }
@@ -2608,7 +2613,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     return { t: t, mins: mins, ago: ago, verdict: verdict, cls: cls, html: newsRiskHtml(open, t) + '<div class="' + cls + '" style="margin:0 0 8px"><b class="num">Posted ' + hm(t) + ' ' + TZ + '</b> &middot; ' + ago + '<br>' + verdict + '</div>' };
   }
   function recent3() {
-    const m = SM(), cur = E.S.cursor, why = { 'TP3': 'TP3 hit, all targets', 'STOP+1R': 'TP2 hit, then stopped at TP1', 'STOP+BE': 'TP2 hit, then breakeven', 'BE': 'TP1 hit, then breakeven', 'SL': 'Stop loss hit', 'TIME': 'Closed by time' };
+    const m = SM(), cur = E.S.cursor, why = { 'TP3': 'TP3 hit, all targets', 'STOP+1R': 'TP2 hit, then stopped at TP1', 'STOP+BE': 'TP2 hit, then breakeven', 'BE': 'TP1 hit, then breakeven', 'SL': 'Stop loss hit', 'TIME': 'Closed by time', 'NEWS': 'Closed before news', 'NEWS+TP1': 'TP1 hit, closed before news', 'NEWS+TP2': 'TP2 hit, closed before news' };
     const o = getOpen(m, cur), key = o && !o.early && !o.pending && !o.test ? o.sigT : null;
     const rows = E.closedAt(m, cur).filter(t => t.sigT !== key).slice(-3).reverse(); if (!rows.length) return '';
     return '<div class="note" style="margin:10px 0 0"><b>Last 3 signals</b></div><div class="tk" style="margin-top:6px">' + rows.map(t => '<div class="tkrow ' + (t.R > 0 ? 'tp done' : 'sl') + '" style="grid-template-columns:1fr auto"><span class="n">' + (t.side === 1 ? 'Buy' : 'Sell') + ' ' + fmt(t.entry) + ' <span class="mute">' + dm(t.sigT + m * 60) + ' ' + hm(t.sigT + m * 60) + '</span><br><span class="mute">' + esc(why[t.exitK] || t.exitK) + '</span></span><span class="d ' + (t.R > 0 ? 'up' : 'dn') + '">' + sgn(t.R) + 'R</span></div>').join('') + '</div>';

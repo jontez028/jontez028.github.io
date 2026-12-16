@@ -542,7 +542,7 @@ const makeEngine = function () {
      Stand-ins (the spec asks which indicators you use): green MA = 20 SMA, blue MA = 50 EMA, POC = most-traded $1 price band of the last 24h by time at price.
      Point values in the spec (20 stretch, 5-7 stops, ...) are scaled by ATR(14)/5 because the spec day had a 5m ATR of about 5. */
   P.spec = 1; P.entryTf = 5;
-  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'fixed', obBlock: 2, openAt: 23 };
+  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'tp2be', obBlock: 2, openAt: 23 };
   const SESS = h => h < 7 ? 'Tokyo' : h < 13 ? 'London' : 'New York';
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
   function specLevels(tf, i) {
@@ -859,17 +859,18 @@ const makeEngine = function () {
   /* ---------- change of character reversal (ch1) ----------
      Internal structure (pivots 5) breaks against the swing trend (pivots 50) after a strong leg: the old trend just lost its last pivot. The entry is a limit at the broken level
      (the retest), the stop sits past the extreme of the leg that did the breaking, valid for 12 candles. Same structure code as the chart. */
+  function chochAny(tf) { chochEvents(tf); return tf._chc.any; }
   function chochEvents(tf) {
     const B = tf.bars, n = B.length; if (tf._chc && tf._chc.n === n && tf._chc.t === (n ? B[n - 1].t : 0)) return tf._chc.by;
-    const by = {}, mk2 = size => ({ size: size, leg: 0, hi: null, lo: null, trend: 0 }), sw = mk2(50), it = mk2(5);
+    const by = {}, any = {}, mk2 = size => ({ size: size, leg: 0, hi: null, lo: null, trend: 0 }), sw = mk2(50), it = mk2(5);
     const piv = (det, i) => { const p = i - det.size; if (p < 0) return; let mx = -Infinity, mn = Infinity; for (let q = p + 1; q <= i; q++) { if (B[q].h > mx) mx = B[q].h; if (B[q].l < mn) mn = B[q].l; }
       const prev = det.leg; if (B[p].h > mx) det.leg = 0; else if (B[p].l < mn) det.leg = 1;
       if (det.leg !== prev) { if (det.leg === 1) det.lo = { lvl: B[p].l, idx: p, crossed: false }; else det.hi = { lvl: B[p].h, idx: p, crossed: false }; } };
     const brk = (det, internal, i) => { const c = B[i].c, cp = B[i - 1].c, swT = sw.trend;
-      if (det.hi && !det.hi.crossed && cp <= det.hi.lvl && c > det.hi.lvl && (!internal || !sw.hi || det.hi.lvl !== sw.hi.lvl)) { if (internal && det.trend === -1 && swT === -1) by[i] = { dir: 1, lvl: det.hi.lvl, pidx: det.hi.idx }; det.hi.crossed = true; det.trend = 1; }
-      if (det.lo && !det.lo.crossed && cp >= det.lo.lvl && c < det.lo.lvl && (!internal || !sw.lo || det.lo.lvl !== sw.lo.lvl)) { if (internal && det.trend === 1 && swT === 1) by[i] = { dir: -1, lvl: det.lo.lvl, pidx: det.lo.idx }; det.lo.crossed = true; det.trend = -1; } };
+      if (det.hi && !det.hi.crossed && cp <= det.hi.lvl && c > det.hi.lvl && (!internal || !sw.hi || det.hi.lvl !== sw.hi.lvl)) { if (internal && det.trend === -1) any[i] = 1; if (internal && det.trend === -1 && swT === -1) by[i] = { dir: 1, lvl: det.hi.lvl, pidx: det.hi.idx }; det.hi.crossed = true; det.trend = 1; }
+      if (det.lo && !det.lo.crossed && cp >= det.lo.lvl && c < det.lo.lvl && (!internal || !sw.lo || det.lo.lvl !== sw.lo.lvl)) { if (internal && det.trend === 1) any[i] = -1; if (internal && det.trend === 1 && swT === 1) by[i] = { dir: -1, lvl: det.lo.lvl, pidx: det.lo.idx }; det.lo.crossed = true; det.trend = -1; } };
     for (let i = 1; i < n; i++) { piv(sw, i); piv(it, i); brk(it, true, i); brk(sw, false, i); }
-    tf._chc = { n: n, t: n ? B[n - 1].t : 0, by: by }; return by;
+    tf._chc = { n: n, t: n ? B[n - 1].t : 0, by: by, any: any }; return by;
   }
   SPEC_FN.ch1 = function (tf, i) {
     if (i < 60) return null; const e = chochEvents(tf)[i]; if (!e) return null;
@@ -937,7 +938,7 @@ const makeEngine = function () {
   }
 
   /* ---------- backtest (no lookahead) ---------- */
-  /* where the stop goes after target n is hit. Default rule (v9): the stop never moves ('fixed'); v4 was 'tp2be' (entry after TP2). Older modes kept for testing. */
+  /* where the stop goes after target n is hit. Default rule (v10): keep the original stop through TP1, move to entry after TP2 ('tp2be'). 'fixed' (never moves) is kept for testing. Older modes kept for testing. */
   function nextStop(n, entry, tp, cur) { const MG = P.sp.mgmt; if (MG === 'fixed') return cur; /* the stop never moves: the user decides whether to leave early */ if (n === 0) return (MG === 'tp2be' || MG === 'tp2lock') ? cur : entry; if (n === 1) return MG === 'tp2be' ? entry : tp[0]; return cur; }
   function simulate(tf, i, sig) {
     const bars = tf.bars, side = sig.side, risk = sig.risk, entry = sig.entry; let fi = -1;
@@ -1076,6 +1077,6 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 export default makeEngine;

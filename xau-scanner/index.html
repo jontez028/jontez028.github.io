@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-16 advisor">
+<meta name="build" content="12-16 advisor2">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2644,12 +2644,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
         if (against) { verdict = 'CAUTION'; cls = 'warn'; lines.push('Structure turned against the trade before TP1. The stop is the exit; reduce only if you are risk averse.'); }
       }
       let re = '';
-      if (stage >= 1) {
-        const lvl = open.tp[Math.min(stage, 2) - 1], back = (lvl - c) * side; /* price pulled back toward the last target reached */
-        if (back > 0 && back <= 1.2 * a) re = '<div class="note" style="margin-top:6px"><b>Re-entry idea (not back-tested, tiny size)</b>: price is pulling back to ' + f2(lvl) + ', the last target reached. A ' + (side === 1 ? 'buy' : 'sell') + ' scalp near ' + f2(lvl) + ' with a stop ' + f2(1.2 * a) + ' pts away (' + f2(lvl - side * 1.2 * a) + ') and a first target at ' + f2(lvl + side * 1.5 * a) + ' follows the trade. Skip it if a candle closes beyond the stop.</div>';
-        else if (back > 1.2 * a) re = '<div class="note" style="margin-top:6px"><b>Re-entry idea</b>: price has pulled back deep (' + f2(back) + ' pts below ' + f2(lvl) + '). That is no longer a shallow pullback, so no scalp re-entry is suggested.</div>';
-        else re = '<div class="note" style="margin-top:6px"><b>Re-entry idea</b>: no pullback yet. If price comes back to ' + f2(lvl) + ' without breaking structure, a small scalp in the trade direction can be considered.</div>';
-      }
+      if (stage >= 1) re = '<div class="note" style="margin-top:6px"><b>Re-entries</b>: none suggested. Scalping a pullback after a target was back-tested and lost money (about -8R to -12R over 13 weeks), so the advisor does not recommend it.</div>';
       return '<details open style="margin-top:8px"><summary class="note" style="margin:0;cursor:pointer"><b>Trade advisor (optional, rule-based)</b>: <b>' + verdict + '</b></summary><div class="' + cls + '" style="margin:6px 0 0">' + lines.map(esc).join(' ') + '</div>' + re + '<div class="note" style="margin:6px 0 0;opacity:.7">Guidance only, not a signal. It updates when a 5m candle closes. Nothing here moves your stop.</div></details>';
     } catch (e) { return ''; }
   }

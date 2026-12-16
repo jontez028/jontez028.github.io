@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-16 advisor2">
+<meta name="build" content="12-16 retest-log">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2648,7 +2648,22 @@ if (typeof module !== 'undefined') module.exports = Engine;
       return '<details open style="margin-top:8px"><summary class="note" style="margin:0;cursor:pointer"><b>Trade advisor (optional, rule-based)</b>: <b>' + verdict + '</b></summary><div class="' + cls + '" style="margin:6px 0 0">' + lines.map(esc).join(' ') + '</div>' + re + '<div class="note" style="margin:6px 0 0;opacity:.7">Guidance only, not a signal. It updates when a 5m candle closes. Nothing here moves your stop.</div></details>';
     } catch (e) { return ''; }
   }
-  function renderSignal() { ADV_HTML = ''; renderSignalCore(); $('#sigBody').insertAdjacentHTML('beforeend', ADV_HTML + recent3() + radar()); }
+
+  /* ---------- admin only: quiet test record of re-entries after price is rejected at the entry point (never an entry, never sent to clients or the bot) ---------- */
+  const RET = { rows: [], at: 0, busy: false };
+  function reLoad() {
+    if (RET.busy || Date.now() - RET.at < 60e3) return; RET.busy = true; RET.at = Date.now();
+    sbFetch('/rest/v1/reentry_tests?select=parent_key,strat,side,trig_t,parent_entry,parent_sl,tp2,sl_a,entry_px,r_a,r_b,done&order=trig_t.desc&limit=300').then(sbJson).then(j => { if (Array.isArray(j)) { const k = JSON.stringify(j); if (k !== RET.key) { RET.key = k; RET.rows = j; RET.busy = false; try { if (!st.fake) renderSignal(); } catch (e) {} } } RET.busy = false; }).catch(() => { RET.busy = false; });
+  }
+  function reTestHtml() {
+    const cl = document.body.classList.contains('client'); if (cl || !(AUTH.me && AUTH.me.role === 'admin')) return '';
+    reLoad(); const rows = RET.rows || [], done = rows.filter(r => r.done && r.r_a != null), f1 = x => (x >= 0 ? '+' : '') + x.toFixed(1) + 'R';
+    const sa = done.reduce((q, r) => q + +r.r_a, 0), sb2 = done.filter(r => r.r_b != null).reduce((q, r) => q + +r.r_b, 0), wa = done.filter(r => +r.r_a > 0).length, wb = done.filter(r => r.r_b != null && +r.r_b > 0).length, nb = done.filter(r => r.r_b != null).length;
+    const live = rows.filter(r => !r.done), last = rows.slice(0, 4).map(r => dm(r.trig_t + 300) + ' ' + hm(r.trig_t + 300) + ' ' + (+r.side === 1 ? 'buy' : 'sell') + ' ' + esc(r.strat) + ' ' + (r.done ? (r.r_a == null ? 'skipped' : 'A ' + f1(+r.r_a) + (r.r_b != null ? ', B ' + f1(+r.r_b) : '')) : 'running')).join('<br>');
+    return '<details style="margin-top:8px"><summary class="note" style="margin:0;cursor:pointer"><b>Admin test (not a signal)</b>: rejection at entry after TP1, ' + rows.length + ' logged</summary><div class="note" style="margin:6px 0 0">After TP1, price returned to the entry area and a rejection candle formed. Each case is logged and its would-be result is tracked. Only you see this. It is never sent to clients or the bot. Review after about 40 finished cases.<br>' +
+      '<b>A</b> (stop under the wick, aim TP2): ' + done.length + ' done, ' + (done.length ? f1(sa) + ', win ' + Math.round(wa / done.length * 100) + '%' : 'none yet') + '<br><b>B</b> (original stop, aim TP2): ' + nb + ' done, ' + (nb ? f1(sb2) + ', win ' + Math.round(wb / nb * 100) + '%' : 'none yet') + '<br>Running now: ' + live.length + '<br>' + (last || 'No cases yet.') + '<br><span style="opacity:.7">Back-test before this: 15 cases, A +15.2R, B +6.9R (too few to trust).</span></div></details>';
+  }
+  function renderSignal() { ADV_HTML = ''; renderSignalCore(); $('#sigBody').insertAdjacentHTML('beforeend', ADV_HTML + reTestHtml() + recent3() + radar()); }
   function renderSignalCore() {
     const m = SM(), cur = E.S.cursor, closed = isClosed() && !st.fake, open = closed || newsHoldNow() ? null : getOpen(m, cur), pill = $('#sigPill'), body = $('#sigBody');
     $('#sigTitle').textContent = 'Signal ' + E.LABEL[m];

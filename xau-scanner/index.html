@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-17 red-alarm">
+<meta name="build" content="12-17 news-auto">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2972,7 +2972,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     hold($('#srUp'), -1); hold($('#srDn'), 1);
     window.addEventListener('scroll', place, { passive: true }); window.addEventListener('resize', place); setInterval(place, 1000); place();
   })();
-  setTimeout(newsLoad, 1500); setInterval(newsLoad, 5 * 60e3); setInterval(newsRender, 1000);
+  setTimeout(newsLoad, 1500); setInterval(newsLoad, 60e3); setInterval(newsRender, 1000);
   const sbErr = j => (j && (j.msg || j.error_description || j.message || j.error)) || 'Something went wrong. Try again.';
   /* one active login per customer account: the newest sign-in wins, an older device is signed out (the admin is exempt on the server) */
   const DEV = (() => { let d = ls.get('xau.dev'); if (!d || d.length < 8) { d = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2); ls.set('xau.dev', d); } return d; })();

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-16 retest-log">
+<meta name="build" content="12-17 red-alarm">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -177,6 +177,11 @@ button:focus-visible, input:focus-visible, label:focus-within { outline: 2px sol
 .sheet .mh { position: sticky; top: 0; background: var(--panel); z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .warn { margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--warn); border-radius: 4px; color: var(--warn); font-size: 12px; }
 .warn[hidden] { display: none; }
+.alarm { background: #ff1a1a; color: #fff !important; border: 2px solid #ff4d4d; border-radius: 6px; font-size: 14px !important; font-weight: 800; letter-spacing: .2px; padding: 10px 14px; box-shadow: 0 0 14px rgba(255, 26, 26, .65); animation: alarmPulse 1.4s ease-in-out infinite; }
+.alarm b, .alarm .num { color: #fff; }
+@keyframes alarmPulse { 0%, 100% { box-shadow: 0 0 6px rgba(255, 26, 26, .5); } 50% { box-shadow: 0 0 20px rgba(255, 26, 26, .95); } }
+@media (prefers-reduced-motion: reduce) { .alarm { animation: none; } }
+
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 8px; margin-bottom: 12px; }
 .st { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; min-width: 0; }
 .st .v { font: 600 18px/1.1 var(--f-mono); margin-top: 6px; }
@@ -2592,7 +2597,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
   function newsRiskHtml(open, t) {
     if (open.test || open.done) return ''; const r = newsRisk(open.pending || open.early ? Date.now() / 1000 : t); if (!r) return '';
     const nt0 = new Date(r.at).toLocaleTimeString('en-GB', { timeZone: 'Africa/Nairobi', hour: '2-digit', minute: '2-digit', hour12: false });
-    return '<div class="warn" style="margin:0 0 8px"><b>HIGH RISK ENTRY (news)</b>: ' + esc(r.title) + ' at ' + nt0 + ' ' + TZ + '. Price can spike through the stop. Smaller size or skip it.</div>';
+    return '<div class="warn alarm" style="margin:0 0 8px"><b>HIGH RISK ENTRY (news)</b>: ' + esc(r.title) + ' at ' + nt0 + ' ' + TZ + '. Price can spike through the stop. Smaller size or skip it.</div>';
   }
   function postedInfo(open, m, s) {
     const nowT = E.S.live ? Date.now() / 1000 : E.S.base[E.S.cursor].t + E.S.baseMin * 60;
@@ -2633,7 +2638,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
       let verdict = 'HOLD', cls = 'note', lines = [];
       if (stage >= 2) {
         lines.push('TP2 is banked and the stop is at entry, so this trade cannot lose now. Aim for TP3 ' + f2(open.tp[2]) + '.');
-        if (backThroughTp1 || against) { verdict = 'CONSIDER EXITING'; cls = 'warn'; lines.push((backThroughTp1 ? 'A candle closed back through TP1 (' + f2(open.tp[0]) + ').' : 'Structure turned against the trade (change of character).') + ' In the tests, taking the rest off here protected profit. Your call: the stop is still at entry.'); }
+        if (backThroughTp1 || against) { verdict = 'CONSIDER EXITING'; cls = 'warn alarm'; lines.push((backThroughTp1 ? 'A candle closed back through TP1 (' + f2(open.tp[0]) + ').' : 'Structure turned against the trade (change of character).') + ' In the tests, taking the rest off here protected profit. Your call: the stop is still at entry.'); }
         else lines.push('Exit early only if a candle closes back through TP1 (' + f2(open.tp[0]) + ') or the structure turns against the trade.');
       } else if (stage === 1) {
         lines.push('TP1 is banked. Keep the original stop at ' + f2(s.stop) + ' until TP2 ' + f2(open.tp[1]) + ', then move it to entry.');
@@ -2692,7 +2697,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
       const bi = E.biasAt(cur, m), b = bi.bias, cl = E.closedAt(m, cur), last = cl[cl.length - 1];
       pill.textContent = 'Wait'; pill.className = 'pill wait';
       const need = E.P.spec ? (m !== E.P.entryTf ? 'Entries are only taken on the 5m chart. The other charts are used to grade them. Switch to 5m.' : 'Watching the 5m for one of the five spec setups. The 15m, 1H and 4H charts grade each entry A+, A or B.') : Math.abs(b) < E.P.biasMin ? 'Timeframes do not agree enough yet. Needs a bias of +30 or -30.' : 'Bias is ' + (b > 0 ? 'bullish' : 'bearish') + '. Waiting for a pullback to the 20 EMA or a 20-bar breakout with a score of ' + E.P.thresh + '+.';
-      const bo = blackoutNow(), boHtml = bo ? '<div class="warn" style="margin:0 0 8px"><b>HIGH RISK NEWS WINDOW</b>: ' + esc(bo.title) + ' at ' + hm(bo.t / 1000) + ' ' + TZ + '. No trades are shown from 30 minutes before until 45 minutes after (until ' + hm(bo.t / 1000 + 2700) + '). ' + esc(newsRead(bo)) + '</div>' : '';
+      const bo = blackoutNow(), boHtml = bo ? '<div class="warn alarm" style="margin:0 0 8px"><b>HIGH RISK NEWS WINDOW</b>: ' + esc(bo.title) + ' at ' + hm(bo.t / 1000) + ' ' + TZ + '. No trades are shown from 30 minutes before until 45 minutes after (until ' + hm(bo.t / 1000 + 2700) + '). ' + esc(newsRead(bo)) + '</div>' : '';
       body.innerHTML = newsTradeHtml() + boHtml + '<div class="score"><span class="lbl">Bias</span><div class="bar"><i style="width:' + Math.min(100, Math.abs(b)) + '%;background:' + (b >= 0 ? C.up : C.dn) + '"></i></div><span class="num">' + sgn0(b) + '</span></div><div class="note" style="margin-top:0">' + need + '</div>' +
         (last ? '<div class="note">Last: ' + (last.side === 1 ? 'buy' : 'sell') + ' ' + fmt(last.entry) + ' at ' + dm(last.sigT + m * 60) + ' ' + hm(last.sigT + m * 60) + ', <b class="num ' + (last.R > 0 ? 'up' : 'dn') + '">' + sgn(last.R) + 'R</b> (' + last.exitK + ').</div>' : '');
     }
@@ -2909,7 +2914,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     const h = newsHoldNow(); if (!h) return '';
     const tr = (NEWS.trades || []).find(x => Math.abs(Date.parse(x.event_ts) - h.t) < 60e3); if (!tr) return '';
     const side = +tr.side === 1 ? 'BUY' : 'SELL', tp = tr.tp || [], f = x => (+x).toFixed(2), risk = Math.abs(tr.entry - tr.sl);
-    return '<div class="warn" style="margin:0 0 8px"><b>HIGH RISK NEWS TRADE (' + side + ')</b>: ' + esc(tr.event_title || h.title) + ' at ' + hm(h.t / 1000) + ' ' + TZ + '<br>Limit entry <b class="num">' + f(tr.entry) + '</b> | Stop <b class="num">' + f(tr.sl) + '</b> (' + f(risk) + ' pts)<br>TP1 ' + f(tp[0]) + ' | TP2 ' + f(tp[1]) + ' | TP3 ' + f(tp[2]) + '<br>Very small size. ' + esc(tr.note || '') + '<br>Removed at ' + hm(h.t / 1000 + 1800) + ' ' + TZ + ', then the normal signals come back.</div>';
+    return '<div class="warn alarm" style="margin:0 0 8px"><b>HIGH RISK NEWS TRADE (' + side + ')</b>: ' + esc(tr.event_title || h.title) + ' at ' + hm(h.t / 1000) + ' ' + TZ + '<br>Limit entry <b class="num">' + f(tr.entry) + '</b> | Stop <b class="num">' + f(tr.sl) + '</b> (' + f(risk) + ' pts)<br>TP1 ' + f(tp[0]) + ' | TP2 ' + f(tp[1]) + ' | TP3 ' + f(tp[2]) + '<br>Very small size. ' + esc(tr.note || '') + '<br>Removed at ' + hm(h.t / 1000 + 1800) + ' ' + TZ + ', then the normal signals come back.</div>';
   }
   async function newsLoad() {
     try {
@@ -2944,7 +2949,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     if (nx) {
       const d = nx.t - now;
       if (d <= 0) { cls = 'warn'; top = '<b>NEWS NOW</b>: ' + esc(nx.title) + '. Expect a spike. Stay out until the first 5 minutes pass.'; }
-      else if (d <= 30 * 60e3) { cls = 'warn'; top = '<b>HIGH RISK NEWS IN ' + cd(d) + '</b>: ' + esc(nx.title) + ' at ' + nt(nx.t) + '. <b>Close or take profit on open trades now</b> and make no new entries until 15 minutes after. <span style="opacity:.85">' + esc(newsRead(nx)) + '</span>'; }
+      else if (d <= 30 * 60e3) { cls = 'warn alarm'; top = '<b>HIGH RISK NEWS IN ' + cd(d) + '</b>: ' + esc(nx.title) + ' at ' + nt(nx.t) + '. <b>Close or take profit on open trades now</b> and make no new entries until 15 minutes after. <span style="opacity:.85">' + esc(newsRead(nx)) + '</span>'; }
       else top = 'Next high impact news in <b>' + cd(d) + '</b>: ' + esc(nx.title) + ' at ' + nt(nx.t) + ' (' + TZ + ').';
       [30, 15, 5].forEach(w => { const k = nx.id + w; if (d > 0 && d <= w * 60e3 && !NEWS.said[k] && NEWS.at) { NEWS.said[k] = 1; if (st.alerts) beep('News in ' + w + ' minutes. ' + nx.title); } });
     } else top = 'No high impact USD news ahead this week.';

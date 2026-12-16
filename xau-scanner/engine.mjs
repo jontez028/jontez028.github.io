@@ -542,7 +542,7 @@ const makeEngine = function () {
      Stand-ins (the spec asks which indicators you use): green MA = 20 SMA, blue MA = 50 EMA, POC = most-traded $1 price band of the last 24h by time at price.
      Point values in the spec (20 stretch, 5-7 stops, ...) are scaled by ATR(14)/5 because the spec day had a 5m ATR of about 5. */
   P.spec = 1; P.entryTf = 5;
-  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'tp2be', obBlock: 2, openAt: 23 };
+  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'fixed', obBlock: 2, openAt: 23 };
   const SESS = h => h < 7 ? 'Tokyo' : h < 13 ? 'London' : 'New York';
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
   function specLevels(tf, i) {
@@ -937,8 +937,8 @@ const makeEngine = function () {
   }
 
   /* ---------- backtest (no lookahead) ---------- */
-  /* where the stop goes after target n is hit. Default rule (v4): keep the original stop through TP1, move to entry after TP2. Older modes kept for testing. */
-  function nextStop(n, entry, tp, cur) { const MG = P.sp.mgmt; if (n === 0) return (MG === 'tp2be' || MG === 'tp2lock') ? cur : entry; if (n === 1) return MG === 'tp2be' ? entry : tp[0]; return cur; }
+  /* where the stop goes after target n is hit. Default rule (v9): the stop never moves ('fixed'); v4 was 'tp2be' (entry after TP2). Older modes kept for testing. */
+  function nextStop(n, entry, tp, cur) { const MG = P.sp.mgmt; if (MG === 'fixed') return cur; /* the stop never moves: the user decides whether to leave early */ if (n === 0) return (MG === 'tp2be' || MG === 'tp2lock') ? cur : entry; if (n === 1) return MG === 'tp2be' ? entry : tp[0]; return cur; }
   function simulate(tf, i, sig) {
     const bars = tf.bars, side = sig.side, risk = sig.risk, entry = sig.entry; let fi = -1;
     /* the entry is a limit order at the signal price. It waits (up to 24 candles) until the market touches it. It is void, and never a trade or a loss, if the candle opens past the stop
@@ -963,7 +963,7 @@ const makeEngine = function () {
       }
       if (side === 1 ? bb.l <= stop : bb.h >= stop) {
         const d = rem * ((stop - entry) * side / risk);
-        R += d; ev.push({ j: j, end: bb.end, k: P.sp.mgmt === 'tp2be' ? (hit[1] ? 'STOP+BE' : 'SL') : hit[1] ? 'STOP+1R' : hit[0] ? 'BE' : 'SL', price: stop, dR: d, rem: 0 });
+        R += d; ev.push({ j: j, end: bb.end, k: P.sp.mgmt === 'fixed' ? (hit[1] ? 'TP2+SL' : hit[0] ? 'TP1+SL' : 'SL') : P.sp.mgmt === 'tp2be' ? (hit[1] ? 'STOP+BE' : 'SL') : hit[1] ? 'STOP+1R' : hit[0] ? 'BE' : 'SL', price: stop, dR: d, rem: 0 });
         rem = 0; exit = j; break;
       }
       for (let n = 0; n < 3; n++) {

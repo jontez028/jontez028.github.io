@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-17 news-auto">
+<meta name="build" content="12-17 keep-open">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2627,6 +2627,9 @@ if (typeof module !== 'undefined') module.exports = Engine;
 
   /* ---------- trade advisor (rule-based, optional): hold / exit guidance while a trade runs, plus pullback re-entry ideas.
      Rules were back-tested: after TP2, a candle closing back through TP1 or a change of character against the trade is the exit warning (the old stop-to-entry rule still scores the trade). ---------- */
+  /* the signal card is redrawn every few seconds, so the open or closed state of each drop down is remembered here */
+  const DET = { adv: true, retest: false };
+  document.addEventListener('toggle', e => { const k = e.target && e.target.dataset && e.target.dataset.k; if (k) DET[k] = e.target.open; }, true);
   let ADV_HTML = '';
   function adviceHtml(open, s, m, cur) {
     try {
@@ -2650,7 +2653,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
       }
       let re = '';
       if (stage >= 1) re = '<div class="note" style="margin-top:6px"><b>Re-entries</b>: none suggested. Scalping a pullback after a target was back-tested and lost money (about -8R to -12R over 13 weeks), so the advisor does not recommend it.</div>';
-      return '<details open style="margin-top:8px"><summary class="note" style="margin:0;cursor:pointer"><b>Trade advisor (optional, rule-based)</b>: <b>' + verdict + '</b></summary><div class="' + cls + '" style="margin:6px 0 0">' + lines.map(esc).join(' ') + '</div>' + re + '<div class="note" style="margin:6px 0 0;opacity:.7">Guidance only, not a signal. It updates when a 5m candle closes. Nothing here moves your stop.</div></details>';
+      return '<details data-k="adv"' + (DET.adv ? ' open' : '') + ' style="margin-top:8px"><summary class="note" style="margin:0;cursor:pointer"><b>Trade advisor (optional, rule-based)</b>: <b>' + verdict + '</b></summary><div class="' + cls + '" style="margin:6px 0 0">' + lines.map(esc).join(' ') + '</div>' + re + '<div class="note" style="margin:6px 0 0;opacity:.7">Guidance only, not a signal. It updates when a 5m candle closes. Nothing here moves your stop.</div></details>';
     } catch (e) { return ''; }
   }
 
@@ -2665,7 +2668,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     reLoad(); const rows = RET.rows || [], done = rows.filter(r => r.done && r.r_a != null), f1 = x => (x >= 0 ? '+' : '') + x.toFixed(1) + 'R';
     const sa = done.reduce((q, r) => q + +r.r_a, 0), sb2 = done.filter(r => r.r_b != null).reduce((q, r) => q + +r.r_b, 0), wa = done.filter(r => +r.r_a > 0).length, wb = done.filter(r => r.r_b != null && +r.r_b > 0).length, nb = done.filter(r => r.r_b != null).length;
     const live = rows.filter(r => !r.done), last = rows.slice(0, 4).map(r => dm(r.trig_t + 300) + ' ' + hm(r.trig_t + 300) + ' ' + (+r.side === 1 ? 'buy' : 'sell') + ' ' + esc(r.strat) + ' ' + (r.done ? (r.r_a == null ? 'skipped' : 'A ' + f1(+r.r_a) + (r.r_b != null ? ', B ' + f1(+r.r_b) : '')) : 'running')).join('<br>');
-    return '<details style="margin-top:8px"><summary class="note" style="margin:0;cursor:pointer"><b>Admin test (not a signal)</b>: rejection at entry after TP1, ' + rows.length + ' logged</summary><div class="note" style="margin:6px 0 0">After TP1, price returned to the entry area and a rejection candle formed. Each case is logged and its would-be result is tracked. Only you see this. It is never sent to clients or the bot. Review after about 40 finished cases.<br>' +
+    return '<details data-k="retest"' + (DET.retest ? ' open' : '') + ' style="margin-top:8px"><summary class="note" style="margin:0;cursor:pointer"><b>Admin test (not a signal)</b>: rejection at entry after TP1, ' + rows.length + ' logged</summary><div class="note" style="margin:6px 0 0">After TP1, price returned to the entry area and a rejection candle formed. Each case is logged and its would-be result is tracked. Only you see this. It is never sent to clients or the bot. Review after about 40 finished cases.<br>' +
       '<b>A</b> (stop under the wick, aim TP2): ' + done.length + ' done, ' + (done.length ? f1(sa) + ', win ' + Math.round(wa / done.length * 100) + '%' : 'none yet') + '<br><b>B</b> (original stop, aim TP2): ' + nb + ' done, ' + (nb ? f1(sb2) + ', win ' + Math.round(wb / nb * 100) + '%' : 'none yet') + '<br>Running now: ' + live.length + '<br>' + (last || 'No cases yet.') + '<br><span style="opacity:.7">Back-test before this: 15 cases, A +15.2R, B +6.9R (too few to trust).</span></div></details>';
   }
   function renderSignal() { ADV_HTML = ''; renderSignalCore(); $('#sigBody').insertAdjacentHTML('beforeend', ADV_HTML + reTestHtml() + recent3() + radar()); }

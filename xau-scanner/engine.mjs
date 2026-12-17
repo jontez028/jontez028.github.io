@@ -920,6 +920,15 @@ const makeEngine = function () {
     const r = M === 3 ? !trendOk : M === 2 ? (blk || !trendOk) : blk;
     tf._obc[ck] = r; return r;
   }
+  /* sideways measures, only recorded with each signal for later study (no filter, no warning: in the 13 week test no definition of a ranging market gave a reliable result):
+     er = 4 hour efficiency ratio (net move divided by distance travelled), w3 = the 3 hour high-low range in ATR. */
+  function rangeAt(tf, i) {
+    const B = tf.bars, L = 48; if (i < L) return { er: 1, w3: 99 };
+    let path = 0; for (let q = i - L + 1; q <= i; q++) path += Math.abs(B[q].c - B[q - 1].c);
+    let h = -1e9, l = 1e9; for (let q = i - 35; q <= i; q++) { if (B[q].h > h) h = B[q].h; if (B[q].l < l) l = B[q].l; }
+    const a = tf.atr && tf.atr[i] ? tf.atr[i] : 1;
+    return { er: path > 0 ? Math.abs(B[i].c - B[i - L].c) / path : 1, w3: (h - l) / a };
+  }
   function evalSpec(tf, i, cur) {
     if (tf.m !== P.entryTf || i < 60) return null;
     const h = hourOf(tf.bars[i].t + 300); /* scan from the market reopen: candles opening from openAt (23:00 UTC = 02:00 Nairobi) on Sunday to Thursday evenings count too, so the first hour after the open is not skipped */ const early = P.sp.openAt != null && hourOf(tf.bars[i].t) >= P.sp.openAt && new Date(tf.bars[i].t * 1000).getUTCDay() <= 4; if ((h < P.sp.hours[0] || h >= P.sp.hours[1]) && !early) return null;
@@ -934,6 +943,7 @@ const makeEngine = function () {
       if (P.sp.obBlock && id !== 'ch1' && obBlocked(tf, i, s)) continue; /* opposing order block before TP1 */
       if (!best || s.conf > best.conf) best = s; // setup 1 is checked first, so it wins ties
     }
+    if (best) { const rg = rangeAt(tf, i); best.er = +rg.er.toFixed(3); best.w3 = +rg.w3.toFixed(2); }
     return best;
   }
 
@@ -957,6 +967,9 @@ const makeEngine = function () {
     const MB0 = sig.maxBars || P.maxBars; const HOLD = 288; let MB = Math.max(MB0, HOLD); // a trade is never closed by a clock: it stays open until its stop or a target is hit (24h safety cap only)
     for (let j = fi; j < bars.length && j <= fi + MB; j++) {
       const bb = bars[j];
+      /* a trade still open at the Friday close (20:55 UTC, 23:55 Nairobi) is closed there, so nothing is carried through the weekend gap */
+      if (P.sp.fridayClose !== false && j > fi && j > 0) { const dd = new Date(bb.t * 1000), dp = new Date(bars[j - 1].t * 1000), mm = x => x.getUTCDay() === 5 && x.getUTCHours() * 60 + x.getUTCMinutes() >= 20 * 60 + 55;
+        if (mm(dd) && !mm(dp)) { const d = rem * ((bb.o - entry) * side / risk); R += d; ev.push({ j: j, end: bb.end, k: 'CLOSE', price: bb.o, dR: d, rem: 0 }); rem = 0; exit = j; break; } }
       /* a trade still running when a high impact news window opens (30 minutes before the release) is closed at that candle's open and kept in the history with the targets it had reached */
       const BOX = P.sp.blackouts; if (BOX && j > fi && j > 0 && P.sp.newsExit !== false && BOX.some(w => bb.t >= w[0] && bars[j - 1].t < w[0] && bb.t < w[1])) {
         const d = rem * ((bb.o - entry) * side / risk); R += d;
@@ -1077,6 +1090,6 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { rangeAt: rangeAt, chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 export default makeEngine;

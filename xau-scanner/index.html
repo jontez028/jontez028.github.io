@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-17 keep-open">
+<meta name="build" content="12-17 friday-close">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1387,6 +1387,15 @@ const makeEngine = function () {
     const r = M === 3 ? !trendOk : M === 2 ? (blk || !trendOk) : blk;
     tf._obc[ck] = r; return r;
   }
+  /* sideways measures, only recorded with each signal for later study (no filter, no warning: in the 13 week test no definition of a ranging market gave a reliable result):
+     er = 4 hour efficiency ratio (net move divided by distance travelled), w3 = the 3 hour high-low range in ATR. */
+  function rangeAt(tf, i) {
+    const B = tf.bars, L = 48; if (i < L) return { er: 1, w3: 99 };
+    let path = 0; for (let q = i - L + 1; q <= i; q++) path += Math.abs(B[q].c - B[q - 1].c);
+    let h = -1e9, l = 1e9; for (let q = i - 35; q <= i; q++) { if (B[q].h > h) h = B[q].h; if (B[q].l < l) l = B[q].l; }
+    const a = tf.atr && tf.atr[i] ? tf.atr[i] : 1;
+    return { er: path > 0 ? Math.abs(B[i].c - B[i - L].c) / path : 1, w3: (h - l) / a };
+  }
   function evalSpec(tf, i, cur) {
     if (tf.m !== P.entryTf || i < 60) return null;
     const h = hourOf(tf.bars[i].t + 300); /* scan from the market reopen: candles opening from openAt (23:00 UTC = 02:00 Nairobi) on Sunday to Thursday evenings count too, so the first hour after the open is not skipped */ const early = P.sp.openAt != null && hourOf(tf.bars[i].t) >= P.sp.openAt && new Date(tf.bars[i].t * 1000).getUTCDay() <= 4; if ((h < P.sp.hours[0] || h >= P.sp.hours[1]) && !early) return null;
@@ -1401,6 +1410,7 @@ const makeEngine = function () {
       if (P.sp.obBlock && id !== 'ch1' && obBlocked(tf, i, s)) continue; /* opposing order block before TP1 */
       if (!best || s.conf > best.conf) best = s; // setup 1 is checked first, so it wins ties
     }
+    if (best) { const rg = rangeAt(tf, i); best.er = +rg.er.toFixed(3); best.w3 = +rg.w3.toFixed(2); }
     return best;
   }
 
@@ -1424,6 +1434,9 @@ const makeEngine = function () {
     const MB0 = sig.maxBars || P.maxBars; const HOLD = 288; let MB = Math.max(MB0, HOLD); // a trade is never closed by a clock: it stays open until its stop or a target is hit (24h safety cap only)
     for (let j = fi; j < bars.length && j <= fi + MB; j++) {
       const bb = bars[j];
+      /* a trade still open at the Friday close (20:55 UTC, 23:55 Nairobi) is closed there, so nothing is carried through the weekend gap */
+      if (P.sp.fridayClose !== false && j > fi && j > 0) { const dd = new Date(bb.t * 1000), dp = new Date(bars[j - 1].t * 1000), mm = x => x.getUTCDay() === 5 && x.getUTCHours() * 60 + x.getUTCMinutes() >= 20 * 60 + 55;
+        if (mm(dd) && !mm(dp)) { const d = rem * ((bb.o - entry) * side / risk); R += d; ev.push({ j: j, end: bb.end, k: 'CLOSE', price: bb.o, dR: d, rem: 0 }); rem = 0; exit = j; break; } }
       /* a trade still running when a high impact news window opens (30 minutes before the release) is closed at that candle's open and kept in the history with the targets it had reached */
       const BOX = P.sp.blackouts; if (BOX && j > fi && j > 0 && P.sp.newsExit !== false && BOX.some(w => bb.t >= w[0] && bars[j - 1].t < w[0] && bb.t < w[1])) {
         const d = rem * ((bb.o - entry) * side / risk); R += d;
@@ -1544,7 +1557,7 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { rangeAt: rangeAt, chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 
 const Engine = makeEngine();
@@ -2619,7 +2632,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     return { t: t, mins: mins, ago: ago, verdict: verdict, cls: cls, html: newsRiskHtml(open, t) + '<div class="' + cls + '" style="margin:0 0 8px"><b class="num">Posted ' + hm(t) + ' ' + TZ + '</b> &middot; ' + ago + '<br>' + verdict + '</div>' };
   }
   function recent3() {
-    const m = SM(), cur = E.S.cursor, why = { 'TP3': 'TP3 hit, all targets', 'STOP+1R': 'TP2 hit, then stopped at TP1', 'STOP+BE': 'TP2 hit, then breakeven', 'TP2+SL': 'TP1 and TP2 hit, then the stop was hit', 'TP1+SL': 'TP1 hit, then the stop was hit', 'BE': 'TP1 hit, then breakeven', 'SL': 'Stop loss hit', 'TIME': 'Closed by time', 'NEWS': 'Closed before news', 'NEWS+TP1': 'TP1 hit, closed before news', 'NEWS+TP2': 'TP2 hit, closed before news' };
+    const m = SM(), cur = E.S.cursor, why = { 'TP3': 'TP3 hit, all targets', 'STOP+1R': 'TP2 hit, then stopped at TP1', 'STOP+BE': 'TP2 hit, then breakeven', 'TP2+SL': 'TP1 and TP2 hit, then the stop was hit', 'TP1+SL': 'TP1 hit, then the stop was hit', 'BE': 'TP1 hit, then breakeven', 'SL': 'Stop loss hit', 'TIME': 'Closed by time', 'NEWS': 'Closed before news', 'CLOSE': 'Closed before the weekend', 'NEWS+TP1': 'TP1 hit, closed before news', 'NEWS+TP2': 'TP2 hit, closed before news' };
     const o = getOpen(m, cur), key = o && !o.early && !o.pending && !o.test ? o.sigT : null;
     const rows = E.closedAt(m, cur).filter(t => t.sigT !== key).slice(-3).reverse(); if (!rows.length) return '';
     return '<div class="note" style="margin:10px 0 0"><b>Last 3 signals</b></div><div class="tk" style="margin-top:6px">' + rows.map(t => '<div class="tkrow ' + (t.R > 0 ? 'tp done' : 'sl') + '" style="grid-template-columns:1fr auto"><span class="n">' + (t.side === 1 ? 'Buy' : 'Sell') + ' ' + fmt(t.entry) + ' <span class="mute">' + dm(t.sigT + m * 60) + ' ' + hm(t.sigT + m * 60) + '</span><br><span class="mute">' + esc(why[t.exitK] || t.exitK) + '</span></span><span class="d ' + (t.R > 0 ? 'up' : 'dn') + '">' + sgn(t.R) + 'R</span></div>').join('') + '</div>';

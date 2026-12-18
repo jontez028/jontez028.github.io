@@ -543,7 +543,7 @@ const makeEngine = function () {
      Stand-ins (the spec asks which indicators you use): green MA = 20 SMA, blue MA = 50 EMA, POC = most-traded $1 price band of the last 24h by time at price.
      Point values in the spec (20 stretch, 5-7 stops, ...) are scaled by ATR(14)/5 because the spec day had a 5m ATR of about 5. */
   P.spec = 1; P.entryTf = 5;
-  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'tp2be', obBlock: 2, obModes: null, openAt: 23, rangeMin: 0 };
+  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'tp2be', obBlock: 2, obModes: null, openAt: 23, rangeMin: 0, reg: { n: 6 } };
   const SESS = h => h < 7 ? 'Tokyo' : h < 13 ? 'London' : 'New York';
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
   function specLevels(tf, i) {
@@ -1045,7 +1045,7 @@ const makeEngine = function () {
      (A full run over seven weeks takes about 1.5 seconds and used to freeze the page on every refresh.) */
   const BTMEMO = {};
   function backtest(tf) {
-    const out = [], bars = tf.bars, lossDay = {}; let i = 60; tf._pend = null;
+    const out = [], bars = tf.bars, lossDay = {}; let lastL = null; let i = 60; tf._pend = null;
     const OV = !!(P.sp && P.sp.overlap); let used = false; const key = P.spec && !OV && !(P.sp && P.sp.loseStop) && bars.length ? tf.m + '|' + S.baseMin + '|' + bars[0].t + '|' + S.warm + '|' + JSON.stringify(P) : null, memo = key && BTMEMO[key];
     if (memo && bars.length >= memo.n && Date.now() - memo.at < 1800e3) {
       const lim = memo.n - 300; let k = 0; while (k < memo.trades.length && memo.trades[k].exitIdx < lim) k++;
@@ -1060,16 +1060,24 @@ const makeEngine = function () {
       /* test mode: allow extra trades while an earlier one is still running (limits: how many at once, which direction, spacing) */
       let actN = 0; if (OV) { const act = out.filter(x => x.exitIdx > i); actN = act.length; const mode = P.sp.ovMode || 'any';
         if (actN >= (P.sp.ovMax || 2) || (mode === 'free' && actN > 0 && !act.every(x => x.side === sig.side && (x.ev || []).some(e => e.k === 'TP2' && e.j <= i))) || (mode === 'opp' && act.some(x => x.side === sig.side)) || (mode === 'same' && act.some(x => x.side !== sig.side)) || (out.length && i - out[out.length - 1].sigIdx < (P.sp.ovGap || 6))) { i++; continue; } }
+      /* no repeat of a failed trade: after a stop-out, no new signal in the same direction for P.sp.reg.n candles (6 = 30 minutes). A win clears it. */
+      if (P.sp.reg && lastL && sig.side === lastL.side && i - lastL.exitIdx < P.sp.reg.n) { i++; continue; }
       const tr = simulate(tf, i, sig); if (tr) tr.ov = actN > 0;
       if (!tr) { i++; continue; }
       if (tr.pending) { tf._pend = tr.pending; i++; continue; }
       if (tr.fillIdx > i + 1) { let newer = false; for (let k = i + 1; k < tr.fillIdx && !newer; k++) if (evalSignal(tf, k, bars[k].end)) newer = true; if (newer) { i++; continue; } } /* a newer signal replaced this waiting order */
       tf._pend = null;
       if (P.spec && P.sp.loseStop) { const dk = Math.floor(tf.bars[i].t / 86400); if (lossDay[dk] >= P.sp.loseStop) { i++; continue; } }
-      out.push(tr); if (P.spec) { const dk = Math.floor(tr.sigT / 86400); lossDay[dk] = tr.R < 0 ? (lossDay[dk] || 0) + 1 : 0; } if (OV) { i++; continue; } i = P.spec && tr.exitK !== 'TIME' ? tr.exitIdx : tr.exitIdx + 1; // after a stop or target exit, scan the very same candle again so a fresh setup is seen at once
+      out.push(tr); if (tr.R < 0 && tr.exitK !== 'NEWS' && tr.exitK !== 'CLOSE') lastL = { side: tr.side, exitIdx: tr.exitIdx }; else if (tr.R >= 0) lastL = null; if (P.spec) { const dk = Math.floor(tr.sigT / 86400); lossDay[dk] = tr.R < 0 ? (lossDay[dk] || 0) + 1 : 0; } if (OV) { i++; continue; } i = P.spec && tr.exitK !== 'TIME' ? tr.exitIdx : tr.exitIdx + 1; // after a stop or target exit, scan the very same candle again so a fresh setup is seen at once
     }
     if (key) BTMEMO[key] = { trades: out, n: bars.length, at: used ? memo.at : Date.now() };
     return out;
+  }
+  /* used by the alert server: true when this signal would repeat a trade that was just stopped out (same rule as the back-test above) */
+  function reBlocked(tf, j, sig) {
+    if (!P.sp.reg || !sig) return false; let last = null;
+    for (const t of trades(tf.m)) { if (t.exitIdx <= j && (!last || t.exitIdx >= last.exitIdx)) last = t; }
+    return !!(last && last.R < 0 && last.exitK !== 'NEWS' && last.exitK !== 'CLOSE' && last.side === sig.side && j - last.exitIdx < P.sp.reg.n);
   }
   function pendingAt(m) { trades(m); const t = S.tfs[m], p = t && t._pend; return p && p.sigIdx >= t.bars.length - 1 - (P.sp.pendBars || 24) ? p : null; }
   function trades(m) { return S.bt[m] || (S.bt[m] = backtest(S.tfs[m])); }
@@ -1130,6 +1138,6 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { rangeAt: rangeAt, chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { reBlocked: reBlocked, rangeAt: rangeAt, chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 export default makeEngine;

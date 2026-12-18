@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-17 range-filter">
+<meta name="build" content="12-18 vw3-trend-rule">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1009,7 +1009,7 @@ const makeEngine = function () {
      Stand-ins (the spec asks which indicators you use): green MA = 20 SMA, blue MA = 50 EMA, POC = most-traded $1 price band of the last 24h by time at price.
      Point values in the spec (20 stretch, 5-7 stops, ...) are scaled by ATR(14)/5 because the spec day had a 5m ATR of about 5. */
   P.spec = 1; P.entryTf = 5;
-  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'tp2be', obBlock: 2, openAt: 23, rangeMin: 50 };
+  P.sp = { vwMin: 12, vwCarry: true, s3: { wick: 0.6 }, stretch: 20, touchN: 3, t1R: 1.5, dead: 1, ev: 1, nyCut: 1, grade: 0, hours: [0, 21], loseStop: 0, stopMul: 1, keepBlocked: 1, mtf: 0, mtfMode: 1, mtfMax: 60, mgmt: 'tp2be', obBlock: 2, obModes: { vw3: 3 }, openAt: 23, rangeMin: 50 };
   const SESS = h => h < 7 ? 'Tokyo' : h < 13 ? 'London' : 'New York';
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
   function specLevels(tf, i) {
@@ -1354,9 +1354,10 @@ const makeEngine = function () {
 
   /* ---------- order block path filter (same structure code the chart draws: pivots 50 / 5, BOS and CHoCH on a close, order block = extreme candle of the leg, mitigated by high or low) ----------
      A signal is skipped when an opposing order block sits between the entry and TP1: price would have to push through supply (buys) or demand (sells) just to reach the first target. */
+  function M0k(s) { return (P.sp.obModes && P.sp.obModes[s.strat] != null) ? P.sp.obModes[s.strat] : P.sp.obBlock; }
   function obBlocked(tf, i, s) {
     const B = tf.bars; if (i < 60 || !B[i]) return false;
-    tf._obc = tf._obc || {}; const ck = P.sp.obBlock + ':' + i + ':' + B[i].t + ':' + s.side + ':' + s.entry.toFixed(2) + ':' + s.tp[0].toFixed(2); if (tf._obc[ck] !== undefined) return tf._obc[ck];
+    tf._obc = tf._obc || {}; const ck = M0k(s) + ':' + s.strat + ':' + i + ':' + B[i].t + ':' + s.side + ':' + s.entry.toFixed(2) + ':' + s.tp[0].toFixed(2); if (tf._obc[ck] !== undefined) return tf._obc[ck];
     const s0 = Math.max(0, i - 1500), atr = [], pH = [], pL = []; let sum = 0; const tr = [];
     for (let k = s0; k <= i; k++) {
       const t = k > s0 ? Math.max(B[k].h - B[k].l, Math.abs(B[k].h - B[k - 1].c), Math.abs(B[k].l - B[k - 1].c)) : B[k].h - B[k].l;
@@ -1383,8 +1384,9 @@ const makeEngine = function () {
       for (let q = obs.length - 1; q >= 0; q--) { const o = obs[q]; if ((o.bias === -1 && b.h > o.hi) || (o.bias === 1 && b.l < o.lo)) obs.splice(q, 1); }
     }
     const e = s.entry, t1 = s.tp[0], d = s.side;
-    const blk = obs.some(o => o.bias === -d && (d === 1 ? (o.lo > e && o.lo < t1) : (o.hi < e && o.hi > t1))), trendOk = sw.trend === d || it.trend === d, M = P.sp.obBlock; /* 1 = opposing block only, 2 = block or trend disagrees, 3 = trend only */
-    const r = M === 3 ? !trendOk : M === 2 ? (blk || !trendOk) : blk;
+    const M0 = (P.sp.obModes && P.sp.obModes[s.strat] != null) ? P.sp.obModes[s.strat] : P.sp.obBlock;
+    const blk = obs.some(o => o.bias === -d && (d === 1 ? (o.lo > e && o.lo < t1) : (o.hi < e && o.hi > t1))), trendOk = sw.trend === d || it.trend === d, M = M0; /* 1 = opposing block only, 2 = block or trend disagrees, 3 = trend only */
+    const r = M < 0 ? false : M === 3 ? !trendOk : M === 2 ? (blk || !trendOk) : blk;
     tf._obc[ck] = r; return r;
   }
   /* sideways measures, only recorded with each signal for later study (no filter, no warning: in the 13 week test no definition of a ranging market gave a reliable result):
@@ -1409,7 +1411,7 @@ const makeEngine = function () {
       const s = SPEC_FN[id](tf, i, cur); if (!s) continue;
       if (s.blockers.length) { if (!P.sp.keepBlocked) continue; }
       specGrade(tf, i, cur, s); if (s.conf < P.sp.grade) continue; { const bb = biasAt(cur, 5, P.sp.mtfMax || 0), bi = bb.bias; s.mtfBias = bi; if ((id !== 's7' && id !== 'vw2' && id !== 'vw3' && id !== 'ch1') && P.sp.mtfMode) { const need = P.sp.mtfMode >= 2 ? [5, 15, 30, 60] : [15, 60]; if (bb.per.some(p => p.ok && need.indexOf(p.m) >= 0 && s.side * p.s < 0)) continue; } /* the shorter timeframes must not oppose the trade: the big ones lag a turn */ if ((id !== 's7' && id !== 'vw2' && id !== 'vw3' && id !== 'ch1') && P.sp.mtf !== null && P.sp.mtf !== undefined && s.side * bi < P.sp.mtf) continue; if (s.reasons && (id !== 's7' && id !== 'vw2' && id !== 'vw3' && id !== 'ch1')) s.reasons = s.reasons.concat(['All-timeframe trend is ' + (bi >= 25 ? 'bullish' : bi <= -25 ? 'bearish' : 'mixed') + ' (' + (bi > 0 ? '+' : '') + bi.toFixed(0) + '), the 5m entry does not fight it']); } /* all-timeframe trend gate: no buys in a bearish market, no sells in a bullish one */ s.style = (s.conf >= 4 && s.state !== 'Balance' && s.setupNo <= 3 && Math.abs(s.tp[2] - s.entry) / s.risk >= 3) ? 'SWING' : 'SCALP';
-      if (P.sp.obBlock && id !== 'ch1' && obBlocked(tf, i, s)) continue; /* opposing order block before TP1 */
+      if ((P.sp.obBlock || P.sp.obModes) && id !== 'ch1' && obBlocked(tf, i, s)) continue; /* opposing order block before TP1 */
       if (!best || s.conf > best.conf) best = s; // setup 1 is checked first, so it wins ties
     }
     if (best) { const rg = rangeAt(tf, i); best.er = +rg.er.toFixed(3); best.w3 = +rg.w3.toFixed(2); }

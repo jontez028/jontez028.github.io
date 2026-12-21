@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-21 stopmin5">
+<meta name="build" content="12-21 ab1">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -579,7 +579,7 @@ const makeEngine = function () {
 
   /* ---------- resample + indicators ---------- */
   function resample(base, m, baseMin) {
-    if (m === baseMin) return base.map((b, i) => ({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, start: i, end: i }));
+    if (m === baseMin) return base.map((b, i) => ({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v, start: i, end: i }));
     const sec = m * 60, off = m >= 240 ? 79200 : 0, out = []; let cur = null, key = null;
     for (let i = 0; i < base.length; i++) {
       const b = base[i], k = Math.floor((b.t - off) / sec);
@@ -690,7 +690,7 @@ const makeEngine = function () {
   // Only the strategies that made money in the signal history (3 Nov to 24 Nov, 79 signals): liquidity sweep +6.3R, Bollinger fade +5.6R, Fibonacci +5.2R.
   // Dropped: EMA pullback (-4.7R, 42% wins), short-term trend (-3.5R, 25% wins), RSI(2) pullback (-0.6R), breakout and opening range (scratches only).
   // To bring one back, add its id here, or set this to null to allow all 14.
-  P.enabled = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1'];
+  P.enabled = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1', 'ab1'];
   // Optional per-strategy minimum timeframe in minutes (strategy missing from the map is off). null = no gate.
   // Left off: after fixing a timestamp error in my tests, no strategy shows a proven edge on 15m or 1H.
   P.mt = null;
@@ -807,7 +807,8 @@ const makeEngine = function () {
     { id: 'vw2', n: 'VWAP reaction', g: 'S', maxBars: 36 },
     { id: 'vw3', n: 'VWAP band reaction', g: 'S', maxBars: 36 },
     { id: 'ch1', n: 'Change of character reversal', g: 'S', maxBars: 36 },
-    { id: 'ob1', n: 'Order block reaction', g: 'S', maxBars: 36 }
+    { id: 'ob1', n: 'Order block reaction', g: 'S', maxBars: 36 },
+    { id: 'ab1', n: 'Absorption bubble', g: 'S', maxBars: 36 }
   ];
   const SID = {}; STRATS.forEach(s => { SID[s.id] = s; });
   const hourOf = t => { const d = new Date(t * 1000); return d.getUTCHours() + d.getUTCMinutes() / 60; };
@@ -1387,7 +1388,21 @@ const makeEngine = function () {
     s.setupNo = 12; s.setupName = 'Order block reaction ' + (d === 1 ? 'buy' : 'sell'); s.state = 'Balance'; s.pattern = 'ob'; s.zone = { lo: Math.min(q.l, entry), hi: Math.max(q.h, entry) }; s.sizeMul = 1; s.tpNames = ['First target', 'Second target', 'Final target']; s.invalid = sl; s.blockers = []; s.status = 'triggered';
     return s;
   };
-  const SPEC_IDS = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1'];
+  /* absorption bubble (ab1): the Absorption Bubbles indicator on the broker's tick volume. Volume on the candle divided by the standard deviation of the last 100 candles must reach P.ab.thr. A bubble in the lower wick zone (the body sits in the upper half of the candle) is buying absorption and gives a buy; a bubble in the upper wick zone gives a sell. Stop 1.5 ATR (at least 5 points), targets 1R, 2R, 3R. Needs candle volume (bars carry .v); with no volume it gives no signal. Tested on 6 weeks of HFM tick volume only, so it is early. */
+  P.ab = { thr: 0.1, k: 1.5, minS: 5 };
+  SPEC_FN.ab1 = function (tf, i) {
+    if (i < 120) return null; const B = tf.bars, q = B[i]; if (q.v == null) return null;
+    let m = 0; for (let k = i - 99; k <= i; k++) { if (B[k].v == null) return null; m += B[k].v; } m /= 100;
+    let vv = 0; for (let k = i - 99; k <= i; k++) vv += (B[k].v - m) * (B[k].v - m); const sd = Math.sqrt(vv / 99); if (!(sd > 0)) return null;
+    if (q.v / sd < P.ab.thr) return null;
+    const mid = (q.h + q.l) / 2, tb = Math.max(q.o, q.c), lb = Math.min(q.o, q.c); let d = 0;
+    if (mid <= lb && mid >= q.l) d = 1; else if (mid >= tb && mid <= q.h) d = -1; if (!d) return null;
+    const a = tf.atr[i]; if (!(a > 0)) return null; const risk = Math.max(P.ab.minS, P.ab.k * a), entry = q.c, sl = entry - d * risk;
+    const s = mk('ab1', tf, i, d, entry, sl, [risk, 2 * risk, 3 * risk], ['Absorption bubble on the ' + (d === 1 ? 'lower' : 'upper') + ' wick zone, volume ' + (q.v / sd).toFixed(1) + ' times its normal spread'], 'Absorption ' + (d === 1 ? 'buy' : 'sell')); if (!s) return null;
+    s.setupNo = 13; s.setupName = 'Absorption bubble ' + (d === 1 ? 'buy' : 'sell'); s.state = 'Balance'; s.pattern = 'ab'; s.zone = { lo: Math.min(q.l, entry), hi: Math.max(q.h, entry) }; s.sizeMul = 1; s.tpNames = ['First target', 'Second target', 'Final target']; s.invalid = sl; s.blockers = []; s.status = 'triggered';
+    return s;
+  };
+  const SPEC_IDS = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1', 'ab1'];
 
   /* ---------- order block path filter (same structure code the chart draws: pivots 50 / 5, BOS and CHoCH on a close, order block = extreme candle of the leg, mitigated by high or low) ----------
      A signal is skipped when an opposing order block sits between the entry and TP1: price would have to push through supply (buys) or demand (sells) just to reach the first target. */
@@ -1778,7 +1793,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     for (let i = 1; i < lines.length; i++) {
       const q = lines[i].split(';'), s = (q[ix('datetime')] || '').trim(), iso = s.length > 10 ? s.replace(' ', 'T') + 'Z' : s + 'T00:00:00Z';
       const t = Date.parse(iso) / 1000, o = +q[ix('open')], h = +q[ix('high')], l = +q[ix('low')], c = +q[ix('close')];
-      if (!isNaN(t) && !isNaN(o) && !isNaN(h) && !isNaN(l) && !isNaN(c)) out.push({ t: t, o: o, h: h, l: l, c: c });
+      if (!isNaN(t) && !isNaN(o) && !isNaN(h) && !isNaN(l) && !isNaN(c)) { const r = { t: t, o: o, h: h, l: l, c: c }; if (ix('volume') >= 0 && q[ix('volume')] !== '' && q[ix('volume')] != null && !isNaN(+q[ix('volume')])) r.v = +q[ix('volume')]; out.push(r); }
     }
     out.sort((x, y) => x.t - y.t); return out;
   }
@@ -3073,6 +3088,13 @@ if (typeof module !== 'undefined') module.exports = Engine;
       }
       if (!rows.length) throw nope('The shared feed has no candles yet.');
       newest = Math.max(newest, +rows[0].t);
+      if (tf === '5m') { // candle volume from the broker feed (only exists from 5 Nov 2026); added as a sixth column
+        try {
+          const lo = Math.max(+rows[rows.length - 1].t, 1793919600), hi = +rows[0].t, vm = {};
+          for (let off = 0; off < 12000; off += 1000) { const rv = await sbFetch('/rest/v1/candle_volume?select=t,v&t=gte.' + lo + '&t=lte.' + hi + '&order=t.asc&limit=1000&offset=' + off); const jv = await sbJson(rv); if (!rv.ok || !jv) break; jv.forEach(x => { vm[x.t] = x.v; }); if (jv.length < 1000) break; }
+          return 'datetime;open;high;low;close;volume\n' + rows.map(b => [iso(+b.t, false), b.o, b.h, b.l, b.c, vm[b.t] != null ? vm[b.t] : ''].join(';')).join('\n') + '\n';
+        } catch (_e) { /* no volume: the other setups run as before */ }
+      }
       return 'datetime;open;high;low;close\n' + rows.map(b => [iso(+b.t, tf === '1d'), b.o, b.h, b.l, b.c].join(';')).join('\n') + '\n';
     }
     const call = async (srv, tool, input) => {
@@ -3309,8 +3331,8 @@ if (typeof module !== 'undefined') module.exports = Engine;
   $('#jDelSel').onclick = async () => { const ids = [...document.querySelectorAll('#jTable [data-jsel]:checked')].map(c => c.dataset.jsel); if (!ids.length) { $('#jMsg').textContent = 'Tick the trades first.'; return; } if (!confirm('Delete ' + ids.length + ' trade(s)?')) return; await sbFetch('/rest/v1/journal?id=in.(' + ids.join(',') + ')', { method: 'DELETE' }); jLoad(); };
   $('#jTable').addEventListener('click', async e => { const b = e.target.closest('[data-del]'); if (!b) return; if (!confirm('Delete this trade?')) return; await sbFetch('/rest/v1/journal?id=eq.' + b.dataset.del, { method: 'DELETE' }); jLoad(); });
   /* strategy list: which setups are in use, how each has performed, and a tick box to remove it (saved for everyone, alerts included) */
-  const ST_INFO = [['vw1', 'VWAP band break'], ['vw2', 'VWAP reaction'], ['vw3', 'VWAP band reaction'], ['ch1', 'Change of character reversal'], ['ob1', 'Order block reaction']];
-  const ST_LIVE = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1'];
+  const ST_INFO = [['vw1', 'VWAP band break'], ['vw2', 'VWAP reaction'], ['vw3', 'VWAP band reaction'], ['ch1', 'Change of character reversal'], ['ob1', 'Order block reaction'], ['ab1', 'Absorption bubble']];
+  const ST_LIVE = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1', 'ab1'];
   let stDisabled = [], stPerf = {}, stPerfFor = 0;
   function applyDisabled(list) {
     const next = (list || []).filter(x => ST_LIVE.indexOf(x) >= 0).sort(); if (JSON.stringify(next) === JSON.stringify(stDisabled) && E.P.enabled.length === ST_LIVE.length - next.length) return;

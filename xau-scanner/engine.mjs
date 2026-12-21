@@ -112,7 +112,7 @@ const makeEngine = function () {
 
   /* ---------- resample + indicators ---------- */
   function resample(base, m, baseMin) {
-    if (m === baseMin) return base.map((b, i) => ({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, start: i, end: i }));
+    if (m === baseMin) return base.map((b, i) => ({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v, start: i, end: i }));
     const sec = m * 60, off = m >= 240 ? 79200 : 0, out = []; let cur = null, key = null;
     for (let i = 0; i < base.length; i++) {
       const b = base[i], k = Math.floor((b.t - off) / sec);
@@ -223,7 +223,7 @@ const makeEngine = function () {
   // Only the strategies that made money in the signal history (3 Nov to 24 Nov, 79 signals): liquidity sweep +6.3R, Bollinger fade +5.6R, Fibonacci +5.2R.
   // Dropped: EMA pullback (-4.7R, 42% wins), short-term trend (-3.5R, 25% wins), RSI(2) pullback (-0.6R), breakout and opening range (scratches only).
   // To bring one back, add its id here, or set this to null to allow all 14.
-  P.enabled = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1'];
+  P.enabled = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1', 'ab1'];
   // Optional per-strategy minimum timeframe in minutes (strategy missing from the map is off). null = no gate.
   // Left off: after fixing a timestamp error in my tests, no strategy shows a proven edge on 15m or 1H.
   P.mt = null;
@@ -340,7 +340,8 @@ const makeEngine = function () {
     { id: 'vw2', n: 'VWAP reaction', g: 'S', maxBars: 36 },
     { id: 'vw3', n: 'VWAP band reaction', g: 'S', maxBars: 36 },
     { id: 'ch1', n: 'Change of character reversal', g: 'S', maxBars: 36 },
-    { id: 'ob1', n: 'Order block reaction', g: 'S', maxBars: 36 }
+    { id: 'ob1', n: 'Order block reaction', g: 'S', maxBars: 36 },
+    { id: 'ab1', n: 'Absorption bubble', g: 'S', maxBars: 36 }
   ];
   const SID = {}; STRATS.forEach(s => { SID[s.id] = s; });
   const hourOf = t => { const d = new Date(t * 1000); return d.getUTCHours() + d.getUTCMinutes() / 60; };
@@ -920,7 +921,21 @@ const makeEngine = function () {
     s.setupNo = 12; s.setupName = 'Order block reaction ' + (d === 1 ? 'buy' : 'sell'); s.state = 'Balance'; s.pattern = 'ob'; s.zone = { lo: Math.min(q.l, entry), hi: Math.max(q.h, entry) }; s.sizeMul = 1; s.tpNames = ['First target', 'Second target', 'Final target']; s.invalid = sl; s.blockers = []; s.status = 'triggered';
     return s;
   };
-  const SPEC_IDS = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1'];
+  /* absorption bubble (ab1): the Absorption Bubbles indicator on the broker's tick volume. Volume on the candle divided by the standard deviation of the last 100 candles must reach P.ab.thr. A bubble in the lower wick zone (the body sits in the upper half of the candle) is buying absorption and gives a buy; a bubble in the upper wick zone gives a sell. Stop 1.5 ATR (at least 5 points), targets 1R, 2R, 3R. Needs candle volume (bars carry .v); with no volume it gives no signal. Tested on 6 weeks of HFM tick volume only, so it is early. */
+  P.ab = { thr: 0.1, k: 1.5, minS: 5 };
+  SPEC_FN.ab1 = function (tf, i) {
+    if (i < 120) return null; const B = tf.bars, q = B[i]; if (q.v == null) return null;
+    let m = 0; for (let k = i - 99; k <= i; k++) { if (B[k].v == null) return null; m += B[k].v; } m /= 100;
+    let vv = 0; for (let k = i - 99; k <= i; k++) vv += (B[k].v - m) * (B[k].v - m); const sd = Math.sqrt(vv / 99); if (!(sd > 0)) return null;
+    if (q.v / sd < P.ab.thr) return null;
+    const mid = (q.h + q.l) / 2, tb = Math.max(q.o, q.c), lb = Math.min(q.o, q.c); let d = 0;
+    if (mid <= lb && mid >= q.l) d = 1; else if (mid >= tb && mid <= q.h) d = -1; if (!d) return null;
+    const a = tf.atr[i]; if (!(a > 0)) return null; const risk = Math.max(P.ab.minS, P.ab.k * a), entry = q.c, sl = entry - d * risk;
+    const s = mk('ab1', tf, i, d, entry, sl, [risk, 2 * risk, 3 * risk], ['Absorption bubble on the ' + (d === 1 ? 'lower' : 'upper') + ' wick zone, volume ' + (q.v / sd).toFixed(1) + ' times its normal spread'], 'Absorption ' + (d === 1 ? 'buy' : 'sell')); if (!s) return null;
+    s.setupNo = 13; s.setupName = 'Absorption bubble ' + (d === 1 ? 'buy' : 'sell'); s.state = 'Balance'; s.pattern = 'ab'; s.zone = { lo: Math.min(q.l, entry), hi: Math.max(q.h, entry) }; s.sizeMul = 1; s.tpNames = ['First target', 'Second target', 'Final target']; s.invalid = sl; s.blockers = []; s.status = 'triggered';
+    return s;
+  };
+  const SPEC_IDS = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1', 'ab1'];
 
   /* ---------- order block path filter (same structure code the chart draws: pivots 50 / 5, BOS and CHoCH on a close, order block = extreme candle of the leg, mitigated by high or low) ----------
      A signal is skipped when an opposing order block sits between the entry and TP1: price would have to push through supply (buys) or demand (sells) just to reach the first target. */

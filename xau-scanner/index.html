@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-21 ob-any-touch">
+<meta name="build" content="12-21 ob-first-touch">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1351,8 +1351,8 @@ const makeEngine = function () {
     s.pattern = 'Change of character after a strong leg'; s.zone = { lo: Math.min(q.l, entry), hi: Math.max(q.h, entry) }; s.sizeMul = 1; s.tpNames = ['First target', 'Second target', 'Final target']; s.invalid = sl; s.blockers = []; s.status = 'triggered'; s.pend = P.sp.chPend || 12;
     return s;
   };
-  /* order block reaction (ob1): price touches a demand (buy) or supply (sell) block for the FIRST time since it formed, the block holds and a candle closes back out of it. Stop just beyond the block, targets 1R, 2R, 3R. Any number of earlier touches is allowed (the first-touch limit was removed on 21 Dec at the owner's request; in the test each extra touch lost money, 55 trades -14.6R). */
-  P.ob = { maxT: 99, wick: 0, minRisk: 3, maxRisk: 30, trend: 0, ctrl: 0, age: 400 };
+  /* order block reaction (ob1): price touches a demand (buy) or supply (sell) block for the FIRST time since it formed, the block holds and a candle closes back out of it. Stop just beyond the block, targets 1R, 2R, 3R. Only first touches: every extra touch lost money in the 13 week test. */
+  P.ob = { maxT: 0, wick: 0, minRisk: 3, maxRisk: 30, trend: 0, ctrl: 0, age: 400 };
   function obBuild(tf) {
     const B = tf.bars, n = B.length; if (tf._obS && tf._obS.n === n) return tf._obS.snap;
     const atr = [], pH = [], pL = [], tr = []; let sum = 0;

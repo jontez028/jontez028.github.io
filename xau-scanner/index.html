@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-21 ab1">
+<meta name="build" content="12-22 anchor">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1936,12 +1936,15 @@ if (typeof module !== 'undefined') module.exports = Engine;
     };
     function handleTick(k) {
       const t = k.t / 1000, c = +k.c, base = E.S.base; if (!base.length || st.mode !== 'twelve') return;
-      if (k.x) bin.closes.set(t, c);
+      if (k.x && Math.abs(Date.now() / 1000 - (t + step)) < 20) bin.closes.set(t, c); // only a close seen at the boundary counts; a stale last price after a pause must not set the gap
       // gap to Twelve Data: newest completed Twelve Data candle that Binance also closed
-      for (let i = base.length - 2; i >= Math.max(0, base.length - 40); i--) { if (bin.closes.has(base[i].t) && base[i].t < t) { bin.basis = base[i].c - bin.closes.get(base[i].t); break; } }
+      for (let i = base.length - 2; i >= Math.max(0, base.length - 40); i--) { if (!base[i]._tk && bin.closes.has(base[i].t) && base[i].t < t) { bin.basis = base[i].c - bin.closes.get(base[i].t); break; } }
       if (bin.basis === null) bin.basis = base[base.length - 1].c - c;
       if (!marketOpen(Date.now() / 1000)) return;
-      const bar = { t: t, o: +k.o + bin.basis, h: +k.h + bin.basis, l: +k.l + bin.basis, c: c + bin.basis }, last = base[base.length - 1];
+      // Safety check: a candle opens where the one before it closed. If the forming candle's open is more than 4 points from the previous completed candle's close (feed candles, not tick-built), the gap to the tick source has drifted or was measured wrongly, so it is re-set from that close.
+      { let D = null; for (let i = base.length - 1; i >= Math.max(0, base.length - 4); i--) { if (base[i].t === t - step && !base[i]._tk) { D = base[i]; break; } }
+        if (D && +k.o > 0 && Math.abs(D.c - (+k.o + bin.basis)) > 4) bin.basis = D.c - (+k.o); }
+      const bar = { t: t, o: +k.o + bin.basis, h: +k.h + bin.basis, l: +k.l + bin.basis, c: c + bin.basis, _tk: true }, last = base[base.length - 1];
       st.liveT = t; st.tickOn = true; st.lastTick = Date.now(); bin.lastPx = Date.now();
       if (bar.t === last.t) base[base.length - 1] = bar;
       else if (bar.t > last.t) { base.push(bar); st.dirty = true; }

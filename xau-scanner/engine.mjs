@@ -223,7 +223,7 @@ const makeEngine = function () {
   // Only the strategies that made money in the signal history (3 Nov to 24 Nov, 79 signals): liquidity sweep +6.3R, Bollinger fade +5.6R, Fibonacci +5.2R.
   // Dropped: EMA pullback (-4.7R, 42% wins), short-term trend (-3.5R, 25% wins), RSI(2) pullback (-0.6R), breakout and opening range (scratches only).
   // To bring one back, add its id here, or set this to null to allow all 14.
-  P.enabled = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1', 'ab1'];
+  P.enabled = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1', 'ab1', 'fb1'];
   // Optional per-strategy minimum timeframe in minutes (strategy missing from the map is off). null = no gate.
   // Left off: after fixing a timestamp error in my tests, no strategy shows a proven edge on 15m or 1H.
   P.mt = null;
@@ -341,7 +341,8 @@ const makeEngine = function () {
     { id: 'vw3', n: 'VWAP band reaction', g: 'S', maxBars: 36 },
     { id: 'ch1', n: 'Change of character reversal', g: 'S', maxBars: 36 },
     { id: 'ob1', n: 'Order block reaction', g: 'S', maxBars: 36 },
-    { id: 'ab1', n: 'Absorption bubble', g: 'S', maxBars: 36 }
+    { id: 'ab1', n: 'Absorption bubble', g: 'S', maxBars: 36 },
+    { id: 'fb1', n: 'Fib zone rejection', g: 'S', maxBars: 96 }
   ];
   const SID = {}; STRATS.forEach(s => { SID[s.id] = s; });
   const hourOf = t => { const d = new Date(t * 1000); return d.getUTCHours() + d.getUTCMinutes() / 60; };
@@ -935,7 +936,42 @@ const makeEngine = function () {
     s.setupNo = 13; s.setupName = 'Absorption bubble ' + (d === 1 ? 'buy' : 'sell'); s.state = 'Balance'; s.pattern = 'ab'; s.zone = { lo: Math.min(q.l, entry), hi: Math.max(q.h, entry) }; s.sizeMul = 1; s.tpNames = ['First target', 'Second target', 'Final target']; s.invalid = sl; s.blockers = []; s.status = 'triggered';
     return s;
   };
-  const SPEC_IDS = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1', 'ab1'];
+/* fib zone rejection (fb1): after a clear trend leg (swing high to swing low, or low to high, swings of 12 candles each side) the 0.5 level of the leg marks the retracement zone. The signal is valid only when a candle reaches the zone and closes back out of it in the trend direction (a rejection); if price just slices through, it is ignored. The trend must show lower highs and lower lows (or higher highs and higher lows), price must be on the trend side of its 12 hour average, and the leg must be at least 15 points. The candle's wick must not pass the 0.68 level. Entry is the close of the rejection candle (no limit order at 0.5). Stop just beyond the 0.68 level, targets 1R, 2R and the swing extreme at the other end of the leg. Tested over 15 weeks in the engine: about 36 trades, +4.1R, so about break-even and experimental. */
+  P.fb = { N: 12, minLeg: 15, maxWait: 60, trend: 1, struct: 1, buf: 0.3, stopR: 0.68, wickCap: 1, tpR: 0 };
+  function fbBuild(tf) {
+    const B = tf.bars, n = B.length; if (tf._fbS && tf._fbS.n === n) return tf._fbS;
+    const N = P.fb.N, alt = [], at = new Array(n).fill(0), e144 = []; let e = B[0] ? B[0].c : 0; const kk = 2 / 145;
+    for (let i = 0; i < n; i++) { e = i ? B[i].c * kk + e * (1 - kk) : e; e144[i] = e; }
+    for (let k = 2 * N; k < n; k++) {
+      const i = k - N; let ph = true, pl = true;
+      for (let q = i - N; q <= i + N; q++) { if (q === i) continue; if (B[q].h >= B[i].h) ph = false; if (B[q].l <= B[i].l) pl = false; if (!ph && !pl) break; }
+      let p = null; if (ph) p = { i: i, conf: k, type: 1, px: B[i].h }; else if (pl) p = { i: i, conf: k, type: -1, px: B[i].l };
+      if (p) { const l = alt[alt.length - 1]; if (l && l.type === p.type) { if (p.type === 1 ? p.px > l.px : p.px < l.px) alt[alt.length - 1] = p; } else alt.push(p); }
+      at[k] = alt.length;
+    }
+    tf._fbS = { n: n, alt: alt, at: at, e144: e144 }; return tf._fbS;
+  }
+  SPEC_FN.fb1 = function (tf, i) {
+    const B = tf.bars, W = P.fb; if (i < 4 * W.N + 10) return null; const S = fbBuild(tf), alt = S.alt;
+    // state as of bar i: the pivots confirmed by bar i (alt is built in time order; walk back from the count recorded at i)
+    const cnt = S.at[i]; if (!cnt || cnt < 6) return null; const a = cnt - 1; if (a < 5) return null;
+    // the stored alt array can later replace its newest entries, so only trust entries confirmed on or before bar i
+    const g = k => alt[a - k]; const p1 = g(0), p0 = g(1); if (!p0 || !p1 || p1.conf > i || p0.conf > i) return null;
+    const dir = p1.type === -1 ? -1 : 1, Hh = dir === -1 ? p0.px : p1.px, Ll = dir === -1 ? p1.px : p0.px, size = Hh - Ll; if (size < W.minLeg) return null;
+    if (i < p1.conf + 1 || i > p1.conf + W.maxWait) return null;
+    if (W.struct) { if (dir === -1 ? !(g(1).px < g(3).px && g(0).px < g(2).px) : !(g(1).px > g(3).px && g(0).px > g(2).px)) return null; }
+    const lvl = r => dir === -1 ? Ll + r * size : Hh - r * size, z0 = lvl(0.5), q = B[i];
+    for (let j = p1.conf + 1; j <= i; j++) { const b = B[j]; if (b.h > Hh || b.l < Ll) return null; if (j < i) { const t0 = dir === -1 ? b.h >= z0 : b.l <= z0, r0 = dir === -1 ? (b.c < z0 && b.c < b.o) : (b.c > z0 && b.c > b.o); if (t0 && r0) return null; } }
+    if (W.trend && !(dir === -1 ? q.c < S.e144[i] : q.c > S.e144[i])) return null;
+    const touched = dir === -1 ? q.h >= z0 : q.l <= z0, rej = dir === -1 ? (q.c < z0 && q.c < q.o) : (q.c > z0 && q.c > q.o); if (!(touched && rej)) return null;
+    const sLv = lvl(W.stopR); if (W.wickCap && (dir === -1 ? q.h > sLv : q.l < sLv)) return null;
+    const entry = q.c, sl = dir === -1 ? sLv + W.buf : sLv - W.buf, tp = lvl(W.tpR), risk = Math.abs(sl - entry), rew = Math.abs(entry - tp);
+    if (!(dir === -1 ? (sl > entry && tp < entry) : (sl < entry && tp > entry)) || rew < risk * 0.5) return null;
+    const s = mk('fb1', tf, i, dir, entry, sl, [risk, 2 * risk, rew], ['Price reached the 0.5 zone of the last ' + (dir === -1 ? 'down' : 'up') + ' leg and was rejected'], 'Fib zone ' + (dir === 1 ? 'buy' : 'sell')); if (!s) return null;
+    s.setupNo = 14; s.setupName = 'Fib zone rejection ' + (dir === 1 ? 'buy' : 'sell'); s.state = dir === 1 ? 'Trend up' : 'Trend down'; s.pattern = 'fb'; s.zone = { lo: Math.min(q.l, entry), hi: Math.max(q.h, entry) }; s.sizeMul = 1; s.tpNames = ['First target', 'Second target', 'Final target']; s.invalid = sl; s.blockers = []; s.status = 'triggered';
+    return s;
+  };
+  const SPEC_IDS = ['vw1', 'vw2', 'vw3', 'ch1', 'ob1', 'ab1', 'fb1'];
 
   /* ---------- order block path filter (same structure code the chart draws: pivots 50 / 5, BOS and CHoCH on a close, order block = extreme candle of the leg, mitigated by high or low) ----------
      A signal is skipped when an opposing order block sits between the entry and TP1: price would have to push through supply (buys) or demand (sells) just to reach the first target. */

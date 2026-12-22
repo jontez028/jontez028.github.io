@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-22 fb1">
+<meta name="build" content="12-22 sidecar">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1603,6 +1603,18 @@ const makeEngine = function () {
   const EXCL = {};
   function closedAt(m, cur, all) { return trades(m).filter(t => t.exitEnd <= cur && (all || !EXCL[t.sigT + '-' + t.strat])); }
   function openAt(m, cur) { return trades(m).find(t => t.sigEnd <= cur && t.exitEnd > cur) || null; }
+  /* signals that fired while another trade was still open (the scanner takes one trade at a time, so these are not trades). Used for the admin-only side list. */
+  function sidecar(m, cur) {
+    const o = openAt(m, cur), tf = S.tfs[m]; if (!o || !tf) return []; const j = lastDone(tf, cur), out = [], lastBar = tf.bars.length - 1;
+    for (let k = o.sigIdx + 1; k <= j; k++) {
+      const s = evalSignal(tf, k, tf.bars[k].end); if (!s) continue;
+      if ((s.strat === o.strat && s.side === o.side && k - o.sigIdx < 6) || out.some(x => x.strat === s.strat && x.side === s.side && k - x.idx < 6)) continue; // the same setup repeating on the next candles is not a new signal
+      let filled = false, stopped = false, hit = 0;
+      for (let q = k + 1; q <= lastBar; q++) { const b = tf.bars[q]; if (!filled) { if (b.l <= s.entry && b.h >= s.entry) filled = true; continue; } if (s.side === 1 ? b.l <= s.sl : b.h >= s.sl) { stopped = true; break; } for (let z = hit; z < 3; z++) { if (s.side === 1 ? b.h >= s.tp[z] : b.l <= s.tp[z]) hit = z + 1; else break; } if (hit >= 3) break; }
+      out.push({ idx: k, t: tf.bars[k].t, side: s.side, strat: s.strat, name: s.setupName || s.strat, entry: s.entry, sl: s.sl, tp: s.tp, grade: s.grade, filled: filled, stopped: stopped, hit: hit });
+    }
+    return out.slice(-6).reverse();
+  }
   function statusAt(t, cur) {
     let R = -t.costR, rem = 1; const hit = [false, false, false]; let stop = t.sl;
     for (const e of t.ev) {
@@ -1657,7 +1669,7 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { reBlocked: reBlocked, rangeAt: rangeAt, chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { sidecar: sidecar, reBlocked: reBlocked, rangeAt: rangeAt, chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 
 const Engine = makeEngine();
@@ -2787,7 +2799,17 @@ if (typeof module !== 'undefined') module.exports = Engine;
     return '<details data-k="retest"' + (DET.retest ? ' open' : '') + ' style="margin-top:8px"><summary class="note" style="margin:0;cursor:pointer"><b>Admin test (not a signal)</b>: rejection at entry after TP1, ' + rows.length + ' logged</summary><div class="note" style="margin:6px 0 0">After TP1, price returned to the entry area and a rejection candle formed. Each case is logged and its would-be result is tracked. Only you see this. It is never sent to clients or the bot. Review after about 40 finished cases.<br>' +
       '<b>A</b> (stop under the wick, aim TP2): ' + done.length + ' done, ' + (done.length ? f1(sa) + ', win ' + Math.round(wa / done.length * 100) + '%' : 'none yet') + '<br><b>B</b> (original stop, aim TP2): ' + nb + ' done, ' + (nb ? f1(sb2) + ', win ' + Math.round(wb / nb * 100) + '%' : 'none yet') + '<br>Running now: ' + live.length + '<br>' + (last || 'No cases yet.') + '<br><span style="opacity:.7">Back-test before this: 15 cases, A +15.2R, B +6.9R (too few to trust).</span></div></details>';
   }
-  function renderSignal() { ADV_HTML = ''; renderSignalCore(); $('#sigBody').insertAdjacentHTML('beforeend', ADV_HTML + reTestHtml() + recent3() + radar()); }
+  /* admin only: signals that came while the current trade is still open. They stay listed under it with their own entry, stop, targets and progress. Not trades, never sent to clients or the bot from here. */
+  function sidecarHtml() {
+    const cl = document.body.classList.contains('client'); if (cl || !(AUTH.me && AUTH.me.role === 'admin') || st.fake) return '';
+    let L; try { L = E.sidecar(SM(), E.S.cursor); } catch (e) { return ''; } if (!L || !L.length) return '';
+    const m = SM();
+    return '<div class="note" style="margin:10px 0 0"><b>Also fired while this trade is open</b> (admin only, not counted as trades)</div>' + L.map(x => {
+      const status = x.stopped ? 'stopped out' : !x.filled ? 'waiting for entry' : x.hit ? 'TP' + x.hit + ' hit' : 'filled, running';
+      return '<div class="note" style="margin:6px 0 0;border-left:3px solid ' + (x.side === 1 ? 'var(--up)' : 'var(--dn)') + ';padding-left:8px"><b>' + (x.side === 1 ? 'Buy' : 'Sell') + '</b> ' + esc(x.name) + ' | ' + dm(x.t + m * 60) + ' ' + hm(x.t + m * 60) + ' | <b>' + status + '</b><br>Entry ' + fmt(x.entry) + '  SL ' + fmt(x.sl) + '  TP1 ' + fmt(x.tp[0]) + '  TP2 ' + fmt(x.tp[1]) + '  TP3 ' + fmt(x.tp[2]) + '</div>';
+    }).join('');
+  }
+  function renderSignal() { ADV_HTML = ''; renderSignalCore(); $('#sigBody').insertAdjacentHTML('beforeend', ADV_HTML + sidecarHtml() + reTestHtml() + recent3() + radar()); }
   function renderSignalCore() {
     const m = SM(), cur = E.S.cursor, closed = isClosed() && !st.fake, open = closed || newsHoldNow() ? null : getOpen(m, cur), pill = $('#sigPill'), body = $('#sigBody');
     $('#sigTitle').textContent = 'Signal ' + E.LABEL[m];

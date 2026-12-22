@@ -1136,6 +1136,18 @@ const makeEngine = function () {
   const EXCL = {};
   function closedAt(m, cur, all) { return trades(m).filter(t => t.exitEnd <= cur && (all || !EXCL[t.sigT + '-' + t.strat])); }
   function openAt(m, cur) { return trades(m).find(t => t.sigEnd <= cur && t.exitEnd > cur) || null; }
+  /* signals that fired while another trade was still open (the scanner takes one trade at a time, so these are not trades). Used for the admin-only side list. */
+  function sidecar(m, cur) {
+    const o = openAt(m, cur), tf = S.tfs[m]; if (!o || !tf) return []; const j = lastDone(tf, cur), out = [], lastBar = tf.bars.length - 1;
+    for (let k = o.sigIdx + 1; k <= j; k++) {
+      const s = evalSignal(tf, k, tf.bars[k].end); if (!s) continue;
+      if ((s.strat === o.strat && s.side === o.side && k - o.sigIdx < 6) || out.some(x => x.strat === s.strat && x.side === s.side && k - x.idx < 6)) continue; // the same setup repeating on the next candles is not a new signal
+      let filled = false, stopped = false, hit = 0;
+      for (let q = k + 1; q <= lastBar; q++) { const b = tf.bars[q]; if (!filled) { if (b.l <= s.entry && b.h >= s.entry) filled = true; continue; } if (s.side === 1 ? b.l <= s.sl : b.h >= s.sl) { stopped = true; break; } for (let z = hit; z < 3; z++) { if (s.side === 1 ? b.h >= s.tp[z] : b.l <= s.tp[z]) hit = z + 1; else break; } if (hit >= 3) break; }
+      out.push({ idx: k, t: tf.bars[k].t, side: s.side, strat: s.strat, name: s.setupName || s.strat, entry: s.entry, sl: s.sl, tp: s.tp, grade: s.grade, filled: filled, stopped: stopped, hit: hit });
+    }
+    return out.slice(-6).reverse();
+  }
   function statusAt(t, cur) {
     let R = -t.costR, rem = 1; const hit = [false, false, false]; let stop = t.sl;
     for (const e of t.ev) {
@@ -1190,6 +1202,6 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { reBlocked: reBlocked, rangeAt: rangeAt, chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { sidecar: sidecar, reBlocked: reBlocked, rangeAt: rangeAt, chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 export default makeEngine;

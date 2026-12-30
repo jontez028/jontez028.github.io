@@ -1148,6 +1148,36 @@ const makeEngine = function () {
     }
     return out.slice(-6).reverse();
   }
+  /* Signals that were posted (and alerted) but are not trades in the record. Each one says why, and what it would have done if it had been taken anyway. Admin only, never counted. */
+  function missedLog(m, nBars) {
+    const tf = S.tfs[m]; if (!tf) return []; const bars = tf.bars, trs = trades(m), out = [], seen = {};
+    const taken = {}; trs.forEach(t => { taken[t.sigIdx] = 1; });
+    const j1 = lastDone(tf, S.cursor), j0 = Math.max(60, j1 - (nBars || 576));
+    for (let i = j0; i <= j1; i++) {
+      if (taken[i]) continue; const sig = evalSignal(tf, i, bars[i].end); if (!sig) continue;
+      let why = '', by = null;
+      const act = trs.find(t => t.fillIdx <= i && t.exitIdx >= i);
+      if (act) { why = 'blocked'; by = act; }
+      else if (P.sp.reg && trs.some(t => t.R < 0 && t.exitK !== 'NEWS' && t.exitK !== 'CLOSE' && t.side === sig.side && t.exitIdx <= i && i - t.exitIdx < P.sp.reg.n)) why = 'repeat';
+      let r = null; try { r = simulate(tf, i, sig); } catch (e) { r = null; }
+      if (!why) why = r ? 'replaced' : 'nofill';
+      out.push({ t: bars[i].t, side: sig.side, strat: sig.strat, name: sig.setupName || sig.strat, grade: sig.grade, entry: sig.entry, sl: sig.sl, tp: sig.tp,
+        why: why, byT: by ? by.sigT : null, byStrat: by ? by.strat : null,
+        filled: !!(r && !r.pending), wait: !!(r && r.pending), R: r && !r.pending ? +(+r.R).toFixed(2) : null, exit: r && !r.pending ? r.exitK : null });
+    }
+    return out;
+  }
+  /* Why a stored signal (as it was alerted: its own entry, stop and targets) is not in the trade record, and what it would have done if taken anyway. Used by the server to write the admin record. */
+  function explain(m, row) {
+    const tf = S.tfs[m]; if (!tf) return null; const bars = tf.bars, i = bars.findIndex(b => +b.t === +row.sig_t); if (i < 0 || i > bars.length - 4) return null;
+    const trs = trades(m), side = +row.side, entry = +row.entry, sl = +row.sl, tp = Array.isArray(row.tp) ? row.tp.map(Number) : null; if (!tp || tp.length < 3) return null;
+    let why = '', by = null; const act = trs.find(t => t.fillIdx <= i && t.exitIdx >= i && t.sigIdx !== i);
+    if (act) { why = 'blocked'; by = act; }
+    else if (P.sp.reg && trs.some(t => t.R < 0 && t.exitK !== 'NEWS' && t.exitK !== 'CLOSE' && t.side === side && t.exitIdx <= i && i - t.exitIdx < P.sp.reg.n)) why = 'repeat';
+    let r = null; try { r = simulate(tf, i, { side: side, entry: entry, sl: sl, tp: tp, risk: Math.abs(entry - sl), strat: row.strat }); } catch (e) { r = null; }
+    if (!why) why = r ? 'replaced' : 'nofill';
+    return { why: why, by_t: by ? by.sigT : null, by_strat: by ? by.strat : null, would_filled: !!(r && !r.pending), would_r: r && !r.pending ? +(+r.R).toFixed(2) : null, would_exit: r && !r.pending ? r.exitK : null };
+  }
   function statusAt(t, cur) {
     let R = -t.costR, rem = 1; const hit = [false, false, false]; let stop = t.sl;
     for (const e of t.ev) {
@@ -1202,6 +1232,6 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { sidecar: sidecar, reBlocked: reBlocked, rangeAt: rangeAt, chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { explain: explain, missedLog: missedLog, sidecar: sidecar, reBlocked: reBlocked, rangeAt: rangeAt, chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 export default makeEngine;

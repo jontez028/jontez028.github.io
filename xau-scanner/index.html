@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-22 sidecar">
+<meta name="build" content="12-30 stickyfix">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1615,6 +1615,36 @@ const makeEngine = function () {
     }
     return out.slice(-6).reverse();
   }
+  /* Signals that were posted (and alerted) but are not trades in the record. Each one says why, and what it would have done if it had been taken anyway. Admin only, never counted. */
+  function missedLog(m, nBars) {
+    const tf = S.tfs[m]; if (!tf) return []; const bars = tf.bars, trs = trades(m), out = [], seen = {};
+    const taken = {}; trs.forEach(t => { taken[t.sigIdx] = 1; });
+    const j1 = lastDone(tf, S.cursor), j0 = Math.max(60, j1 - (nBars || 576));
+    for (let i = j0; i <= j1; i++) {
+      if (taken[i]) continue; const sig = evalSignal(tf, i, bars[i].end); if (!sig) continue;
+      let why = '', by = null;
+      const act = trs.find(t => t.fillIdx <= i && t.exitIdx >= i);
+      if (act) { why = 'blocked'; by = act; }
+      else if (P.sp.reg && trs.some(t => t.R < 0 && t.exitK !== 'NEWS' && t.exitK !== 'CLOSE' && t.side === sig.side && t.exitIdx <= i && i - t.exitIdx < P.sp.reg.n)) why = 'repeat';
+      let r = null; try { r = simulate(tf, i, sig); } catch (e) { r = null; }
+      if (!why) why = r ? 'replaced' : 'nofill';
+      out.push({ t: bars[i].t, side: sig.side, strat: sig.strat, name: sig.setupName || sig.strat, grade: sig.grade, entry: sig.entry, sl: sig.sl, tp: sig.tp,
+        why: why, byT: by ? by.sigT : null, byStrat: by ? by.strat : null,
+        filled: !!(r && !r.pending), wait: !!(r && r.pending), R: r && !r.pending ? +(+r.R).toFixed(2) : null, exit: r && !r.pending ? r.exitK : null });
+    }
+    return out;
+  }
+  /* Why a stored signal (as it was alerted: its own entry, stop and targets) is not in the trade record, and what it would have done if taken anyway. Used by the server to write the admin record. */
+  function explain(m, row) {
+    const tf = S.tfs[m]; if (!tf) return null; const bars = tf.bars, i = bars.findIndex(b => +b.t === +row.sig_t); if (i < 0 || i > bars.length - 4) return null;
+    const trs = trades(m), side = +row.side, entry = +row.entry, sl = +row.sl, tp = Array.isArray(row.tp) ? row.tp.map(Number) : null; if (!tp || tp.length < 3) return null;
+    let why = '', by = null; const act = trs.find(t => t.fillIdx <= i && t.exitIdx >= i && t.sigIdx !== i);
+    if (act) { why = 'blocked'; by = act; }
+    else if (P.sp.reg && trs.some(t => t.R < 0 && t.exitK !== 'NEWS' && t.exitK !== 'CLOSE' && t.side === side && t.exitIdx <= i && i - t.exitIdx < P.sp.reg.n)) why = 'repeat';
+    let r = null; try { r = simulate(tf, i, { side: side, entry: entry, sl: sl, tp: tp, risk: Math.abs(entry - sl), strat: row.strat }); } catch (e) { r = null; }
+    if (!why) why = r ? 'replaced' : 'nofill';
+    return { why: why, by_t: by ? by.sigT : null, by_strat: by ? by.strat : null, would_filled: !!(r && !r.pending), would_r: r && !r.pending ? +(+r.R).toFixed(2) : null, would_exit: r && !r.pending ? r.exitK : null };
+  }
   function statusAt(t, cur) {
     let R = -t.costR, rem = 1; const hit = [false, false, false]; let stop = t.sl;
     for (const e of t.ev) {
@@ -1669,7 +1699,7 @@ const makeEngine = function () {
     return { t: nb.t, o: S.base[nb.start].o, h: h, l: l, c: S.base[hiIdx].c, forming: true };
   }
 
-  return { sidecar: sidecar, reBlocked: reBlocked, rangeAt: rangeAt, chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
+  return { explain: explain, missedLog: missedLog, sidecar: sidecar, reBlocked: reBlocked, rangeAt: rangeAt, chochAny: chochAny, S: S, P: P, TFS: TFS, LABEL: LABEL, genSim: genSim, parseCSV: parseCSV, normalise: normalise, init: init, lastDone: lastDone, trendScore: trendScore, trendLabel: trendLabel, biasAt: biasAt, evalSignal: evalSignal, trades: trades, closedAt: closedAt, EXCL: EXCL, nextStop: nextStop, pendingAt: pendingAt, openAt: openAt, statusAt: statusAt, stats: stats, zones: zones, STRATS: STRATS, backtest: backtest, regimeOf: regimeOf, forming: forming, price: price, isTrading: isTrading };
 };
 
 const Engine = makeEngine();
@@ -2157,7 +2187,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     const s = E.statusAt(open, cur), tf = E.S.tfs[SM()], base = E.S.base; if (!tf) return s;
     const j = E.lastDone(tf, cur), side = open.side, hit = s.hit.slice(); let stop = s.stop, rem = s.rem, R = s.R, stopped = false;
     // A target that was seen hit stays hit. The feed's candles can be a little lower than the price the trader sees, and the next refresh used to un-hit it.
-    const hk = 'h2:' + SM() + ':' + open.sigT, mem = stickyHits[hk] || (stickyHits[hk] = loadSticky(hk));
+    const hk = 'h3:' + SM() + ':' + open.sigT, mem = stickyHits[hk] || (stickyHits[hk] = loadSticky(hk));
     for (let n = 0; n < 3; n++) if (mem[n] && !hit[n]) { hit[n] = true; const part = n < 2 ? 1 / 3 : rem; R += part * (n + 1); rem -= part; stop = E.nextStop(n, open.entry, open.tp, stop); }
     const fresh = [false, false, false];   // hits seen only inside the candle still forming: shown, but never remembered (a stray tick must not become permanent)
     for (let k = Math.max(j >= 0 ? tf.bars[j].end + 1 : 0, (open.sigEnd || 0) + 1); k < base.length; k++) {
@@ -2166,14 +2196,15 @@ if (typeof module !== 'undefined') module.exports = Engine;
       for (let n = 0; n < 3; n++) {
         if (hit[n]) continue;
         if (side === 1 ? b.h >= open.tp[n] : b.l <= open.tp[n]) {
-          hit[n] = true; if (lastBar && E.S.live) fresh[n] = true; const part = n < 2 ? 1 / 3 : rem; R += part * (n + 1); rem -= part;
+          hit[n] = true; if ((lastBar && E.S.live) || b._tk) fresh[n] = true; const part = n < 2 ? 1 / 3 : rem; R += part * (n + 1); rem -= part;
           stop = E.nextStop(n, open.entry, open.tp, stop);
         } else break;
       }
       if (rem <= 1e-9) break;
     }
     const px = E.price();
-    if (!open.test && hit.some((h, n) => h && !mem[n] && !fresh[n])) { hit.forEach((h, n) => { if (h && !fresh[n]) mem[n] = true; }); saveSticky(hk, mem); }
+    if (stopped && !open.test && mem.some(Boolean)) { mem[0] = mem[1] = mem[2] = false; saveSticky(hk, mem); }
+    if (!open.test && !stopped && hit.some((h, n) => h && !mem[n] && !fresh[n])) { hit.forEach((h, n) => { if (h && !fresh[n]) mem[n] = true; }); saveSticky(hk, mem); }
     return { R: R, rem: rem, hit: hit, stop: stop, stopped: stopped, live: R + rem * ((px - open.entry) * side / open.risk), px: px };
   }
   const stickyHits = {};
@@ -2761,14 +2792,14 @@ if (typeof module !== 'undefined') module.exports = Engine;
   let ADV_HTML = '';
   function adviceHtml(open, s, m, cur) {
     try {
-      if (!open || open.pending || open.early || open.test || open.done || s.stopped) return '';
+      if (!open || open.pending || open.early || open.test || open.done || s.stopped || s.hit[2]) return '';
       const tf = E.S.tfs[m]; if (!tf) return ''; const j = E.lastDone(tf, cur); if (j < 60) return '';
       const side = open.side, B = tf.bars, c = B[j].c, a = tf.atr[j] || 1, stage = s.hit.filter(Boolean).length, CH = E.chochAny(tf), f2 = x => (+x).toFixed(2);
       const fi = open.fillIdx != null ? open.fillIdx : open.sigIdx, against = (CH[j] === -side || CH[j - 1] === -side) && j > fi;
       const backThroughTp1 = side === 1 ? c < open.tp[0] : c > open.tp[0], backThroughEntry = side === 1 ? c < open.entry : c > open.entry;
       let verdict = 'HOLD', cls = 'note', lines = [];
       if (stage >= 2) {
-        lines.push('TP2 is banked and the stop is at entry, so this trade cannot lose now. Aim for TP3 ' + f2(open.tp[2]) + '.');
+        lines.push(stage >= 3 ? 'All three targets are hit. Nothing left to manage.' : 'TP2 is banked and the stop is at entry, so this trade cannot lose now. Aim for TP3 ' + f2(open.tp[2]) + '.');
         if (backThroughTp1 || against) { verdict = 'CONSIDER EXITING'; cls = 'warn alarm'; lines.push((backThroughTp1 ? 'A candle closed back through TP1 (' + f2(open.tp[0]) + ').' : 'Structure turned against the trade (change of character).') + ' In the tests, taking the rest off here protected profit. Your call: the stop is still at entry.'); }
         else lines.push('Exit early only if a candle closes back through TP1 (' + f2(open.tp[0]) + ') or the structure turns against the trade.');
       } else if (stage === 1) {

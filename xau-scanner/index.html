@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-31 atrstop">
+<meta name="build" content="12-31 missed">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2841,7 +2841,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
       return '<div class="note" style="margin:6px 0 0;border-left:3px solid ' + (x.side === 1 ? 'var(--up)' : 'var(--dn)') + ';padding-left:8px"><b>' + (x.side === 1 ? 'Buy' : 'Sell') + '</b> ' + esc(x.name) + ' | ' + dm(x.t + m * 60) + ' ' + hm(x.t + m * 60) + ' | <b>' + status + '</b><br>Entry ' + fmt(x.entry) + '  SL ' + fmt(x.sl) + '  TP1 ' + fmt(x.tp[0]) + '  TP2 ' + fmt(x.tp[1]) + '  TP3 ' + fmt(x.tp[2]) + '</div>';
     }).join('');
   }
-  function renderSignal() { ADV_HTML = ''; renderSignalCore(); $('#sigBody').insertAdjacentHTML('beforeend', ADV_HTML + sidecarHtml() + reTestHtml() + recent3() + radar()); }
+  function renderSignal() { ADV_HTML = ''; renderSignalCore(); $('#sigBody').insertAdjacentHTML('beforeend', ADV_HTML + sidecarHtml() + missedHtml() + reTestHtml() + recent3() + radar()); }
   function renderSignalCore() {
     const m = SM(), cur = E.S.cursor, closed = isClosed() && !st.fake, open = closed || newsHoldNow() ? null : getOpen(m, cur), pill = $('#sigPill'), body = $('#sigBody');
     $('#sigTitle').textContent = 'Signal ' + E.LABEL[m];
@@ -2904,6 +2904,21 @@ if (typeof module !== 'undefined') module.exports = Engine;
   async function loadLedger() {
     if (!AUTH.sess || !AUTH.on) return;
     try { const r = await sbFetch('/rest/v1/bot_signals?select=key,r,exit_kind,filled,engine_version,sig_t&engine_version=not.is.null&status=eq.closed&order=sig_t.desc&limit=1000'); if (!r.ok) return; LEDGER = await r.json(); renderSnap(); } catch (e) {}
+  }
+  /* admin only: signals that were alerted but are not in the trade record (blocked by an open trade, replaced, repeat guard, never reached the entry), written by the server with what each would have done */
+  let MISSED = null;
+  async function loadMissed() {
+    if (!AUTH.sess || !AUTH.on || !(AUTH.me && AUTH.me.role === 'admin')) return;
+    try { const r = await sbFetch('/rest/v1/bot_signals?select=key,strat,side,entry,sl,tp,sig_t,info&exit_kind=eq.VOID&info-%3E%3Ewhy=not.is.null&order=sig_t.desc&limit=40'); if (!r.ok) return; const nx = await r.json(), chg = JSON.stringify(nx) !== JSON.stringify(MISSED); MISSED = nx; if (chg && !st.fake) renderSignal(); } catch (e) {}
+  }
+  function missedHtml() {
+    if (document.body.classList.contains('client') || !(AUTH.me && AUTH.me.role === 'admin') || !MISSED || !MISSED.length) return '';
+    const WHY = { blocked: 'another trade was open', repeat: 'repeat guard after a stop-out', replaced: 'replaced by a newer signal', nofill: 'price never reached the entry' };
+    const took = MISSED.filter(x => x.info && x.info.would_filled && x.info.would_r != null), sum = took.reduce((a, x) => a + (+x.info.would_r), 0), w = took.filter(x => +x.info.would_r > 0).length;
+    const rows = MISSED.slice(0, 12).map(x => { const i = x.info || {}, side = +x.side === 1;
+      const res = i.would_filled ? (i.would_exit || '') + ' ' + (+i.would_r >= 0 ? '+' : '') + (+i.would_r).toFixed(2) + 'R' : 'would not have filled';
+      return '<div class="note" style="margin:6px 0 0;border-left:3px solid ' + (side ? 'var(--up)' : 'var(--dn)') + ';padding-left:8px"><b>' + (side ? 'Buy' : 'Sell') + '</b> ' + esc(i.name || x.strat) + ' | ' + dm(+x.sig_t + 300) + ' ' + hm(+x.sig_t + 300) + ' | <b>' + esc(WHY[i.why] || i.why) + '</b><br>Entry ' + fmt(+x.entry) + '  SL ' + fmt(+x.sl) + '  if taken anyway: <b>' + res + '</b></div>'; }).join('');
+    return '<details style="margin:10px 0 0"><summary class="note" style="cursor:pointer;margin:0"><b>Alerted but not taken</b> (admin only): ' + MISSED.length + ' recent, ' + took.length + ' would have filled, ' + w + ' winners, ' + (sum >= 0 ? '+' : '') + sum.toFixed(1) + 'R if all taken</summary>' + rows + '</details>';
   }
   function ledgerHtml() {
     if (!LEDGER) return ''; const LG = LEDGER.filter(x => !E.EXCL[String(x.key || '').replace(/^5-/, '')]), f = LG.filter(x => x.filled === true), v = LG.filter(x => x.filled === false).length; if (!f.length && !v) return '';
@@ -3317,7 +3332,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     setInterval(async () => { if (!AUTH.sess) return; try { await loadMe(); } catch (e) { return; } planChip(); if (!AUTH.ok) showLocked(); else if (!AUTH.started) route(); }, 180000);
     setInterval(planChip, 60000);
     setInterval(sessionCheck, 60000);
-    setInterval(loadLedger, 120000); setTimeout(loadLedger, 6000);
+    setInterval(loadLedger, 120000); setTimeout(loadLedger, 6000); setInterval(loadMissed, 120000); setTimeout(loadMissed, 7000);
   }
 
   /* journal + signal history */

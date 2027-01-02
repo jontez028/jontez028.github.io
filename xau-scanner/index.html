@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="build" content="12-31 missed">
+<meta name="build" content="01-02 worldnews">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -3069,6 +3069,10 @@ if (typeof module !== 'undefined') module.exports = Engine;
     const out = [], now = Date.now(), H = HEADS.rows;
     const nx = (NEWS.rows || []).map(e => Object.assign({ t: new Date(e.ts).getTime() }, e)).filter(e => e.impact === 'High' && e.t > now - 5 * 60e3)[0];
     if (nx) { const mins = Math.round((nx.t - now) / 60000); out.push('<b class="gold">NEXT BIG NEWS</b> ' + esc(nx.title) + ' ' + hm(nx.t / 1000) + ' ' + TZ + (mins > 0 ? ' (in ' + (mins >= 120 ? Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm' : mins + 'm') + ')' : ' (now)') + (nx.forecast ? ', forecast ' + esc(nx.forecast) : '') + '. How it moves gold: ' + evGuide(nx.title) + '. Expect a fast spike, avoid new entries.'); }
+    /* world news risk: 3 or more different outlets with strong same-side headlines in the last 30 minutes */
+    { const w = H.filter(h => now - Date.parse(h.ts) < 30 * 60e3 && Math.abs(h.bias) >= 2), u = w.filter(h => h.bias > 0), d = w.filter(h => h.bias < 0), n = x => new Set(x.map(h => h.source || h.title)).size;
+      const side = n(u) >= 3 && d.length * 2 < u.length ? 1 : n(d) >= 3 && u.length * 2 < d.length ? -1 : 0;
+      if (side) out.unshift('<b class="' + (side > 0 ? 'up' : 'dn') + '">WORLD NEWS RISK: headlines lean ' + (side > 0 ? 'BULLISH' : 'BEARISH') + ' for gold</b> (' + n(side > 0 ? u : d) + ' outlets in the last 30 minutes). Expect sharp two-way moves. Signals run as normal, so take extra care with size and stops.'); }
     if (H.length) {
       const rec = H.filter(h => now - Date.parse(h.ts) < 8 * 3600e3), up = rec.filter(h => h.bias > 0).length, dn = rec.filter(h => h.bias < 0).length;
       if (rec.length >= 4 && up !== dn) out.push('<b>HEADLINE TILT (last 8h)</b> <b class="' + (dn > up ? 'dn' : 'up') + '">' + (dn > up ? 'LEANING BEARISH' : 'LEANING BULLISH') + ' for gold</b> (' + up + ' bullish, ' + dn + ' bearish of ' + rec.length + ')');
